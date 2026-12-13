@@ -38,7 +38,10 @@ def _dedup(activities: list[dict], prefer_power: bool = True) -> list[dict]:
 
     The member that reports power wins, then the longest: a watch-recorded duplicate
     with no power meter is often longer than the Zwift / power-meter ride and must not
-    hide it. prefer_power=False keeps the longest regardless of power."""
+    hide it. prefer_power=False keeps the longest regardless of power.
+
+    The winner's duration is widened to the time span of the whole group, so a watch
+    recording that started earlier (or a Zwift ride that ran longer) still counts."""
 
     def _interval(a: dict):
         try:
@@ -78,6 +81,18 @@ def _dedup(activities: list[dict], prefer_power: bool = True) -> list[dict]:
                 _seconds(a.get("duration")),
             ),
         )
+        # Merge, don't just pick: recordings of one session often cover different
+        # stretches (the watch started before Zwift, or Zwift ran on after the watch
+        # stopped). The winner keeps its own metrics, but its duration widens to the
+        # span of the whole group so weekly hours and load don't lose the rest.
+        if len(candidates) > 1:
+            spans = [iv for iv in map(_interval, candidates) if iv[0] is not None]
+            if spans:
+                span_s = (
+                    max(e for _, e in spans) - min(s for s, _ in spans)
+                ).total_seconds()
+                if span_s > _seconds(best.get("duration")):
+                    best = {**best, "duration": span_s}
         out.append(best)
 
     out.sort(key=_start_str, reverse=True)

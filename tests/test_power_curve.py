@@ -807,6 +807,34 @@ def test_dedup_longest_wins_when_neither_or_both_report_power_and_when_asked():
     assert gm._dedup([watch, zwift], prefer_power=False)[0]["activityId"] == 1
 
 
+def test_dedup_merged_ride_spans_the_whole_overlap_group():
+    # Watch 16:31 for 100 min; Zwift (powered) 17:23 for 48 min inside it.
+    watch = {
+        "activityId": 1, "startTimeLocal": "2026-12-12 16:31:14",
+        "duration": 6020, "activityType": {"typeKey": "cycling"}, "avgPower": None,
+    }
+    zwift = {
+        "activityId": 2, "startTimeLocal": "2026-12-12 17:23:04",
+        "duration": 2882, "activityType": {"typeKey": "virtual_ride"}, "avgPower": 180,
+    }
+    out = gm._dedup([watch, zwift])
+    assert [a["activityId"] for a in out] == [2]  # power still wins
+    assert out[0]["duration"] == 6020  # but it covers the whole 16:31-18:11 span
+    assert zwift["duration"] == 2882  # inputs are not mutated
+
+
+def test_dedup_merge_covers_zwift_running_past_the_watch():
+    watch = {
+        "activityId": 1, "startTimeLocal": "2026-12-12 17:00:00",
+        "duration": 1800, "activityType": {"typeKey": "cycling"}, "avgPower": None,
+    }
+    zwift = {
+        "activityId": 2, "startTimeLocal": "2026-12-12 17:10:00",
+        "duration": 3600, "activityType": {"typeKey": "virtual_ride"}, "avgPower": 180,
+    }
+    assert gm._dedup([watch, zwift])[0]["duration"] == 4200  # 17:00 -> 18:10
+
+
 def test_dedup_survives_bad_duration_and_start_time():
     watch, zwift = _pair()
     junk = [
