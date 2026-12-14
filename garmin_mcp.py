@@ -41,6 +41,7 @@ from garmin_core import (  # noqa: F401  (re-exported: tests and tools use these
     get_weather as _get_weather,
     latest_weight_kg_from,
     power_curve_report,
+    resting_hr_baseline,
     training_plan_report,
 )
 
@@ -1131,11 +1132,7 @@ def get_training_load(days: int = 42) -> dict[str, Any]:
     elif isinstance(ftp_data, list) and ftp_data:
         ftp = ftp_data[0].get("functionalThresholdPower")
 
-    resting_hr = None
-    try:
-        resting_hr = c.get_stats(today.isoformat()).get("restingHeartRate")
-    except Exception:
-        pass
+    resting_hr = resting_hr_baseline(c.get_stats, today)
 
     series = _training_load_series(acts, today, days, ftp, resting_hr)
     return _training_load_result(series)
@@ -1214,10 +1211,7 @@ def get_training_plan(
             ftp = ftp_data.get("functionalThresholdPower")
         elif isinstance(ftp_data, list) and ftp_data:
             ftp = ftp_data[0].get("functionalThresholdPower")
-        try:
-            resting_hr = c.get_stats(today.isoformat()).get("restingHeartRate")
-        except Exception:
-            pass
+        resting_hr = resting_hr_baseline(c.get_stats, today)
     return compact_training_plan(
         training_plan_report(today, events, acts, ftp, resting_hr)
     )

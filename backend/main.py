@@ -829,11 +829,7 @@ def _compute_training_load(g, today: date, days: int = 42) -> dict[str, Any]:
     elif isinstance(ftp_data, list) and ftp_data:
         ftp = ftp_data[0].get("functionalThresholdPower")
 
-    resting_hr = None
-    try:
-        resting_hr = g.get_stats(today.isoformat()).get("restingHeartRate")
-    except Exception:
-        pass
+    resting_hr = gm.resting_hr_baseline(g.get_stats, today)
 
     series = gm._training_load_series(acts, today, days, ftp, resting_hr)
     return gm._training_load_result(series)
@@ -894,10 +890,7 @@ def _compute_training_plan(g, today: date, events: list[dict]) -> dict[str, Any]
                 ftp = ftp_data[0].get("functionalThresholdPower")
         except Exception:
             logger.warning("plan: FTP unavailable", exc_info=True)
-        try:
-            resting_hr = g.get_stats(today.isoformat()).get("restingHeartRate")
-        except Exception:
-            pass
+        resting_hr = gm.resting_hr_baseline(g.get_stats, today)
     report = gm.training_plan_report(today, events, acts, ftp, resting_hr)
     if picked is not None:
         source = picked[1].get("source", "events")

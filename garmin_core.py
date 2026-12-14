@@ -731,6 +731,39 @@ def _analyse_heart_rates(data: dict, d: str) -> dict[str, Any]:
     }
 
 
+RESTING_HR_LOOKBACK_DAYS = 7  # today plus six days back
+RESTING_HR_PLAUSIBLE = (30, 120)
+
+
+def _plausible_resting_hr(v: Any) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    lo, hi = RESTING_HR_PLAUSIBLE
+    return float(v) if lo <= v <= hi else None
+
+
+def resting_hr_baseline(get_stats, today: date) -> int | None:
+    """Resting HR for the load and plan maths (the HR-based load of rides with no
+    power). Not today's single reading: that is often missing (a watch just put on)
+    or unrepresentative, and a missing value silently scores every HR-only ride zero.
+    Takes Garmin's smoothed 7-day average, else the day's own reading, walking back
+    up to RESTING_HR_LOOKBACK_DAYS days until one is found. None if nothing is.
+    `get_stats` is Garmin's get_stats(iso_date); failures just skip that day."""
+    for back in range(RESTING_HR_LOOKBACK_DAYS):
+        try:
+            stats = get_stats((today - timedelta(days=back)).isoformat())
+        except Exception:
+            continue
+        if not isinstance(stats, dict):
+            continue
+        v = _plausible_resting_hr(
+            stats.get("lastSevenDaysAvgRestingHeartRate")
+        ) or _plausible_resting_hr(stats.get("restingHeartRate"))
+        if v:
+            return round(v)
+    return None
+
+
 HR_FALLBACK_MAX_HR = 190  # assumed max HR for the no-power load estimate
 HR_FALLBACK_THRESHOLD = 0.85  # share of heart-rate reserve ~ FTP effort
 
