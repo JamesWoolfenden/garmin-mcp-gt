@@ -830,6 +830,20 @@ function WeatherDetailModal({ day, onClose }) {
             No good window to ride today.
           </p>
         ) : null}
+        {(day.clothing_advice?.length || day.sun_advice?.length) ? (
+          <div style={{marginBottom:"10px"}}>
+            {day.clothing_advice?.length ? (
+              <p style={{fontSize:"12px",color:"var(--muted)",margin:"0 0 4px"}}>
+                Kit: {day.clothing_advice.join(" ")}
+              </p>
+            ) : null}
+            {day.sun_advice?.length ? (
+              <p style={{fontSize:"12px",color:"var(--muted)",margin:0}}>
+                Sun: {day.sun_advice.join(" ")}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {day.hourly?.length ? (
           <div>
             {day.hourly.map(h => {

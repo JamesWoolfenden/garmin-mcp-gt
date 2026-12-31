@@ -30,6 +30,7 @@ import { formatWindow, inWindow, loadRidePrefs, saveRidePrefs } from "../lib/rid
 const WINDOW = {
   start: "14:00", end: "17:00", hours: 3, good_hours: 3, score: 3,
   avg_temp_c: 12.4, max_wind_mph: 9.6, max_precip_chance_pct: 5, total_precip_mm: 0,
+  max_uv: 5,
 };
 
 const forecast = (over = {}) => ({
@@ -42,6 +43,11 @@ const forecast = (over = {}) => ({
       date: "2026-10-29", condition: "Cloudy", temp_min_c: 8, temp_max_c: 13,
       max_wind_mph: 12, wind_direction: "SW", rideable: true,
       ride_windows: [WINDOW], best_window: WINDOW,
+      clothing_advice: ["Cool — arm/leg warmers or a light long-sleeve layer over a jersey."],
+      sun_advice: [
+        "UV is 3 or higher — use SPF 50 and arm covers.",
+        "Carry sunscreen and reapply about every 2 h.",
+      ],
       hourly: Array.from({ length: 24 }, (_, h) => ({
         time: `${String(h).padStart(2, "0")}:00`, condition: "Cloudy", temp_c: 11,
         precipitation_chance_pct: 5, precipitation_mm: 0, wind_mph: 8,
@@ -159,6 +165,19 @@ describe("Ride tab", () => {
     expect(await screen.findByText(/Rain · damp roads/)).toBeInTheDocument();
     expect(screen.getByText("No good window to ride today.")).toBeInTheDocument();
     expect(screen.getAllByText("1.2mm").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Kit:/)).toBeNull();
+    expect(screen.queryByText(/Sun:/)).toBeNull();
+  });
+
+  it("shows kit and sun advice side by side in the detail modal", async () => {
+    getCyclingForecast.mockResolvedValue(forecast());
+    const { unmount } = render(<CyclingProgress />);
+    const card = (await screen.findByText("🚴")).closest("div");
+    await userEvent.click(card);
+    expect(await screen.findByText(/Kit: .*arm\/leg warmers/)).toBeInTheDocument();
+    expect(screen.getByText(/Sun: .*SPF 50 and arm covers/)).toBeInTheDocument();
+    expect(screen.getByText(/reapply about every 2 h/)).toBeInTheDocument();
+    unmount();
   });
 });
 

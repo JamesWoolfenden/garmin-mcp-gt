@@ -30,6 +30,7 @@ from garmin_core import (  # noqa: F401  (re-exported: tests and tools use these
     _clothing_advice,
     _dedup,
     _parse_fit_zip,
+    _sun_advice,
     _training_load_result,
     _training_load_series,
     _weather_code_desc,

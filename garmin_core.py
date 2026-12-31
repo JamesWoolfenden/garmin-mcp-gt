@@ -236,6 +236,41 @@ def _clothing_advice(
     return advice
 
 
+def _sun_advice(
+    max_uv: float | None,
+    hours: int | None = None,
+    alternative: str | None = None,
+) -> list[str]:
+    """Sun-protection advice for a ride window's peak UV index.
+
+    Pure function of the UV numbers only — temperature never enters into it,
+    unlike _clothing_advice. max_uv is the window's maximum uv_index (None
+    when the forecast carries no UV data); hours is the window length;
+    alternative names another window with lower UV worth moving to.
+    """
+    if max_uv is None or max_uv < 3:
+        return []
+
+    advice: list[str] = []
+    if max_uv >= 8:
+        advice.append(
+            "Very high UV — use SPF 50 and arm covers, and keep exposed "
+            "skin out of direct sun."
+        )
+    else:
+        advice.append("UV is 3 or higher — use SPF 50 and arm covers.")
+
+    if hours is not None and hours > 2:
+        advice.append("Carry sunscreen and reapply about every 2 h.")
+
+    if max_uv >= 8 and alternative:
+        advice.append(
+            f"Consider an earlier or later window with lower UV: {alternative}."
+        )
+
+    return advice
+
+
 # Hour-by-hour ride planning. A day is only as good as the hours you can
 # actually ride in: a 6am downpour with a dry afternoon is a fine day, and a
 # "dry" day whose only dry hours are at 3am is not.
@@ -317,6 +352,7 @@ def ride_windows(
     windows = []
     for run in runs:
         last = int(run[-1]["time"][:2]) + 1
+        uv_vals = [h.get("uv_index") for h in run if h.get("uv_index") is not None]
         windows.append(
             {
                 "start": run[0]["time"],
@@ -331,6 +367,10 @@ def ride_windows(
                 "total_precip_mm": round(
                     sum(h.get("precipitation_mm") or 0 for h in run), 1
                 ),
+                # Informational only: max_uv never feeds _rate_hour or
+                # _window_score, so windows sort exactly as before UV existed.
+                # Missing UV data stays None — never a misleading 0.
+                "max_uv": round(max(uv_vals), 1) if uv_vals else None,
             }
         )
     for w in windows:
@@ -350,13 +390,16 @@ def get_weather(
 
     Returns current conditions and a daily forecast with cycling-relevant metrics:
     temperature, feels-like temperature, wind speed/direction, precipitation,
-    rule-based clothing/kit advice, and an hour-by-hour breakdown for each day
-    (temp, feels-like, wind, gusts, rain, daylight, and a good/ok/poor ride
-    rating). Each day also lists its best ride windows (consecutive rideable
-    daylight hours), and 'rideable' means such a window exists: a wet morning
-    with a dry afternoon is rideable. How much rain and wind counts as rideable
-    depends on ride_type (road is strictest, MTB most tolerant), and a road
-    stays "damp" for a few hours after rain stops.
+    UV index, rule-based clothing/kit advice, and an hour-by-hour breakdown for
+    each day (temp, feels-like, wind, gusts, rain, daylight, uv_index, and a
+    good/ok/poor ride rating). Each day also lists its best ride windows
+    (consecutive rideable daylight hours), each carrying max_uv — the window's
+    peak UV index, or None when UV data is missing — plus day-level sun_advice
+    derived from the best window's max_uv (UV only, never temperature; empty
+    when UV is low or there is no ride window). 'rideable' means such a window
+    exists: a wet morning with a dry afternoon is rideable. How much rain and
+    wind counts as rideable depends on ride_type (road is strictest, MTB most
+    tolerant), and a road stays "damp" for a few hours after rain stops.
 
     Args:
         latitude: Location latitude (e.g. 51.45 for Reading, UK).
@@ -408,6 +451,7 @@ def get_weather(
                     "precipitation",
                     "wind_gusts_10m",
                     "is_day",
+                    "uv_index",
                 ]
             ),
             "wind_speed_unit": "mph",
@@ -443,6 +487,7 @@ def get_weather(
                 "is_day": None
                 if _at(hourly, "is_day", i) is None
                 else bool(hourly["is_day"][i]),
+                "uv_index": _at(hourly, "uv_index", i),
             }
         )
     # Rating needs the hours before it (rain last night wets this morning's
@@ -480,6 +525,25 @@ def get_weather(
         else:
             windows = []
             rideable = precip_mm < 2 and wind_mph < 25
+        # Sun advice keys off the best window's UV only. When another ride
+        # window peaks at lower UV, name it (en dash, like the UI) as a
+        # possible shift in time for very high UV days.
+        best = windows[0] if windows else None
+        alternative = None
+        if best is not None and best["max_uv"] is not None:
+            lower = [
+                w
+                for w in windows[1:]
+                if w["max_uv"] is not None and w["max_uv"] < best["max_uv"]
+            ]
+            if lower:
+                pick = min(lower, key=lambda w: (w["max_uv"], w["start"]))
+                alternative = f"{pick['start']}–{pick['end']}"
+        sun_advice = (
+            _sun_advice(best["max_uv"], hours=best["hours"], alternative=alternative)
+            if best
+            else []
+        )
         forecast.append(
             {
                 "date": d,
@@ -497,6 +561,7 @@ def get_weather(
                 "clothing_advice": _clothing_advice(
                     feels_like_avg, wind_mph, precip_mm
                 ),
+                "sun_advice": sun_advice,
                 "hourly": day_hours,
             }
         )

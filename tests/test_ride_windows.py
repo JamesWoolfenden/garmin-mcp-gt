@@ -115,10 +115,41 @@ def test_no_dry_daylight_means_no_window():
     assert gc.ride_windows(hours) == []
 
 
+# ── max_uv (informational only) ──────────────────────────────────────────────
+
+
+def test_max_uv_is_the_window_maximum():
+    hours = _rated(
+        [_hour(h, uv_index=uv) for h, uv in zip(range(10, 13), (4.2, 8.7, 1.9))]
+    )
+    (w,) = gc.ride_windows(hours)
+    assert w["max_uv"] == 8.7
+
+
+def test_missing_uv_series_leaves_max_uv_none_not_zero():
+    hours = _rated([_hour(h) for h in range(10, 13)])
+    (w,) = gc.ride_windows(hours)
+    assert w["max_uv"] is None
+    # partial series: only the hours that actually report UV count
+    mixed = _rated([_hour(10, uv_index=2.5), _hour(11), _hour(12, uv_index=6.1)])
+    (w2,) = gc.ride_windows(mixed)
+    assert w2["max_uv"] == 6.1
+
+
+def test_uv_never_changes_ratings_or_window_order():
+    base = _rated([_hour(h) for h in range(10, 13)])
+    scorched = _rated([_hour(h, uv_index=11.2) for h in range(10, 13)])
+    w_base, w_scorched = gc.ride_windows(base)[0], gc.ride_windows(scorched)[0]
+    for key in ("start", "end", "hours", "good_hours", "score"):
+        assert w_scorched[key] == w_base[key]
+    assert w_base["max_uv"] is None
+    assert w_scorched["max_uv"] == 11.2
+
+
 # ── end to end through get_weather ───────────────────────────────────────────
 
 
-def _openmeteo(rain_hours=(), now="2026-01-01T06:30", rain_mm=1.5):
+def _openmeteo(rain_hours=(), now="2026-01-01T06:30", rain_mm=1.5, uv=None):
     times = [f"2026-01-01T{h:02d}:00" for h in range(24)]
     rain = [rain_mm if h in rain_hours else 0.0 for h in range(24)]
     payload = {
@@ -155,6 +186,8 @@ def _openmeteo(rain_hours=(), now="2026-01-01T06:30", rain_mm=1.5):
             "is_day": [1 if 7 <= h < 19 else 0 for h in range(24)],
         },
     }
+    if uv is not None:
+        payload["hourly"]["uv_index"] = uv
     resp = MagicMock()
     resp.read.return_value = json.dumps(payload).encode()
     resp.__enter__.return_value = resp
@@ -214,3 +247,33 @@ def test_min_ride_hours_changes_what_counts():
     day2 = _weather(rain_hours=rain, rain_mm=3.0, min_ride_hours=2)["forecast"][0]
     assert day1["rideable"] is True
     assert day2["rideable"] is False
+
+
+def test_forecast_day_exposes_max_uv_and_sun_advice():
+    uv = [0.0] * 24
+    for h in range(7, 19):
+        uv[h] = 6.5
+    day = _weather(uv=uv)["forecast"][0]
+    (w,) = day["ride_windows"]
+    assert w["max_uv"] == 6.5
+    assert day["sun_advice"] == [
+        "UV is 3 or higher — use SPF 50 and arm covers.",
+        "Carry sunscreen and reapply about every 2 h.",
+    ]
+
+
+def test_low_uv_day_gets_no_sun_advice():
+    day = _weather(uv=[1.5] * 24)["forecast"][0]
+    assert day["rideable"] is True
+    (w,) = day["ride_windows"]
+    assert w["max_uv"] == 1.5
+    assert day["sun_advice"] == []
+
+
+def test_all_day_rain_gets_no_sun_advice_even_at_high_uv():
+    day = _weather(
+        rain_hours=tuple(range(7, 19)), rain_mm=1.0, uv=[9.0] * 24
+    )["forecast"][0]
+    assert day["rideable"] is False
+    assert day["ride_windows"] == []
+    assert day["sun_advice"] == []
