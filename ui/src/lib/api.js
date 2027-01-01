@@ -59,6 +59,25 @@ export const getPowerCurve = (days = 90, indoor = "all") =>
 export const getEvents = () => req("/events");
 // extras (optional): { duration_days, distance_km, climbing_m } for a multi-day event
 export const createEvent = (name, date, priority, extras) =>
-  req("/events", { method: "POST", body: JSON.stringify({ name, date, priority, ...(extras || {}) }) });
-export const deleteEvent = (id) => req(`/events/${encodeURIComponent(id)}`, { method: "DELETE" });
-export const getTrainingPlan = () => req("/training-plan");
+  changesPlan(req("/events", { method: "POST", body: JSON.stringify({ name, date, priority, ...(extras || {}) }) }));
+export const deleteEvent = (id) => changesPlan(req(`/events/${encodeURIComponent(id)}`, { method: "DELETE" }));
+
+// The Ride tab's plan section and fuelling card load together: share one request,
+// but never one started before an event was added or removed.
+let planRequest = null;
+function changesPlan(change) {
+  planRequest = null;
+  return change.finally(() => { planRequest = null; });
+}
+export function getTrainingPlan() {
+  if (!planRequest) {
+    const request = req("/training-plan").finally(() => {
+      if (planRequest === request) planRequest = null;
+    });
+    planRequest = request;
+  }
+  return planRequest;
+}
+export const getFuelling = (durationH, intensity, tempC) =>
+  req(`/fuelling?duration_h=${encodeURIComponent(durationH)}&intensity=${encodeURIComponent(intensity)}` +
+    (tempC == null ? "" : `&temp_c=${encodeURIComponent(tempC)}`));

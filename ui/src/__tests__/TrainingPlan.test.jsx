@@ -12,6 +12,7 @@ vi.mock("../firebase", () => ({
 }));
 
 vi.mock("../lib/api", () => ({
+  getFuelling: vi.fn(() => new Promise(() => {})),
   getCyclingForecast: vi.fn(),
   getProgression: vi.fn(),
   getPowerCurve: vi.fn().mockResolvedValue({ current: {}, complete: true }),
@@ -384,7 +385,7 @@ describe("errors, gating and unmount", () => {
   });
 
   it("does not fetch while the section is collapsed, and fetches when opened", async () => {
-    localStorage.setItem("fuel.rideSections", JSON.stringify(["plan"]));
+    localStorage.setItem("fuel.rideSections", JSON.stringify(["plan", "fuel"]));
     getCyclingForecast.mockResolvedValue({ ride_type: "road", min_hours: 2, best_dates: [], best_windows: [], days: [] });
     getProgression.mockResolvedValue({ weight_trend: [], vo2max: [] });
     render(<CyclingProgress />);

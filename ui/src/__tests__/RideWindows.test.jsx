@@ -12,6 +12,7 @@ vi.mock("../firebase", () => ({
 }));
 
 vi.mock("../lib/api", () => ({
+  getFuelling: vi.fn(() => new Promise(() => {})),
   getCyclingForecast: vi.fn(),
   getProgression: vi.fn(),
   getPowerCurve: vi.fn().mockResolvedValue({ current: {}, complete: true }),
