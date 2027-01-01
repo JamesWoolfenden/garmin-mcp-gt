@@ -352,3 +352,37 @@ def test_local_tool_rejects_bad_multi_day_parameters(kw):
 
     with pytest.raises(Exception, match="between"):
         gmcp.get_training_plan("Tour", "2027-05-02", **kw)
+
+
+# -- A tour that is under way --------------------------------------------------
+
+
+def _tour(**kw):
+    return {
+        "name": "Tour",
+        "date": "2027-05-02",
+        "priority": "A",
+        "duration_days": 14,
+        "distance_km": 1400,
+        "climbing_m": 16000,
+        **kw,
+    }
+
+
+@pytest.mark.parametrize("today", ["2027-05-02", "2027-05-03", "2027-05-15"])
+def test_tour_days_are_still_sized_during_the_tour(today):
+    out = gc.build_training_plan(date.fromisoformat(today), [_tour()], None)
+    assert out["tour_in_progress"] is True
+    assert out["tour"]["daily_hours"] > 0 and out["tour"]["days"] == 14
+
+
+@pytest.mark.parametrize("today", ["2027-05-01", "2027-05-16"])
+def test_tour_not_in_progress_outside_its_dates(today):
+    out = gc.build_training_plan(date.fromisoformat(today), [_tour()], None)
+    assert "tour_in_progress" not in out
+
+
+def test_under_way_without_distance_is_not_sized_from_a_made_up_baseline():
+    out = gc.build_training_plan(date(2027, 5, 3), [_tour(distance_km=None)], None)
+    assert out["tour_in_progress"] is True and "tour" not in out
+    assert "under way" in out["message"]

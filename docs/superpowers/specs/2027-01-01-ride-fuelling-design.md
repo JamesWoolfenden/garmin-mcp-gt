@@ -123,6 +123,10 @@ Tour: 16 days, about N g carbs and N L fluid per day
   forecast says nothing about a tour months away). When this week has
   back-to-back days, show the same per-day line for those.
 
+- During the tour itself the card starts at a tour day at easy effort and leaves the
+  temperature blank, because the forecast is for home. Without a distance on the event
+  it starts at 2 h and says to add one.
+
 ## Tests
 
 Short (under 1 h), long, hot, unknown temperature, power-derived intensity, no power,

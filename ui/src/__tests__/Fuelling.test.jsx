@@ -109,7 +109,7 @@ describe("Fuelling", () => {
     getFuelling.mockImplementation(async (h) =>
       fuel(h, { fluid: { ml_per_h: [650, 650], total_ml: [2275, 2275], source: "yours" } }));
     render(<Fuelling forecastTemp={17} />);
-    expect(await screen.findByText("Fluid 650 ml/h")).toBeInTheDocument();
+    expect(await screen.findByText("Fluid 650 ml/h (yours)")).toBeInTheDocument();
   });
 
   it("shows the tour and back-to-back per-day lines", async () => {
@@ -140,5 +140,62 @@ describe("Fuelling", () => {
     render(<Fuelling forecastTemp={17} />);
     await screen.findByText(/75 g carbs\/h/);
     expect(screen.queryByText(/Tour:/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Fuelling small print", () => {
+  beforeEach(() => {
+    latestTrainingPlan.mockReset().mockResolvedValue(plan());
+    onTrainingPlan.mockReset().mockReturnValue(() => {});
+    getFuelling.mockReset().mockImplementation(async (h) => fuel(h));
+  });
+
+  it.each([
+    ["no_event", /no training plan yet/i],
+    ["event_passed", /target event has passed/i],
+  ])("explains a %s plan", async (status, text) => {
+    latestTrainingPlan.mockResolvedValue({ status, weeks: [] });
+    render(<Fuelling forecastTemp={17} />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it("starts at a tour day during the tour, without the home forecast", async () => {
+    latestTrainingPlan.mockResolvedValue({
+      status: "event_passed", weeks: [], tour_in_progress: true, tour: { days: 14, daily_hours: 6.6 },
+    });
+    render(<Fuelling forecastTemp={17} />);
+    await waitFor(() => expect(getFuelling).toHaveBeenLastCalledWith(6.6, "easy", null));
+    expect(screen.getByLabelText(/Temperature/)).toHaveValue(null);
+    expect(screen.getByLabelText(/Effort/)).toHaveValue("easy");
+    expect(screen.getByText(/forecast is for home/i)).toBeInTheDocument();
+  });
+
+  it("marks the rider's own figures", async () => {
+    getFuelling.mockImplementation(async (h) => fuel(h, {
+      carbs: { g_per_h: 80, total_g: 280, source: "yours" },
+      sodium: { mg_per_h: [900, 900], total_mg: [3150, 3150], source: "yours" },
+    }));
+    render(<Fuelling forecastTemp={17} />);
+    expect(await screen.findByText("80 g carbs/h (280 g total) (yours)")).toBeInTheDocument();
+    expect(screen.getByText("Sodium 900 mg/h (yours)")).toBeInTheDocument();
+  });
+
+  it("hides old figures while new ones load", async () => {
+    const user = userEvent.setup();
+    render(<Fuelling forecastTemp={17} />);
+    await screen.findByText(/75 g carbs\/h/);
+    getFuelling.mockReturnValue(new Promise(() => {}));
+    await user.selectOptions(screen.getByLabelText(/Effort/), "hard");
+    expect(screen.queryByText(/75 g carbs\/h/)).not.toBeInTheDocument();
+    expect(screen.getByText(/working it out/i)).toBeInTheDocument();
+  });
+
+  it("groups repeats eaten at the same time", async () => {
+    getFuelling.mockImplementation(async (h) => fuel(h, {
+      schedule: [{ at_min: 20, item: "Sweet" }, { at_min: 20, item: "Sweet" }, { at_min: 20, item: "Sweet" }, { at_min: 40, item: "Sweet" }],
+    }));
+    render(<Fuelling forecastTemp={17} />);
+    expect(await screen.findByText("0:20 3 × Sweet")).toBeInTheDocument();
+    expect(screen.getByText("0:40 Sweet")).toBeInTheDocument();
   });
 });

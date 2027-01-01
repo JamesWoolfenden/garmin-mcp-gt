@@ -38,7 +38,7 @@ def _fuel(api, query="duration_h=3.5&intensity=steady&temp_c=17"):
 def test_defaults(api):
     r = _fuel(api)
     assert r.status_code == 200, r.text
-    assert r.json()["carbs"] == {"g_per_h": 75, "total_g": 262, "source": "estimate"}
+    assert r.json()["carbs"] == {"g_per_h": 75, "total_g": 263, "source": "estimate"}
 
 
 def test_uses_profile(api):

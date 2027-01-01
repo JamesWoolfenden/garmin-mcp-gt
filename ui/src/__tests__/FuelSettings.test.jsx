@@ -100,6 +100,15 @@ describe("fuelling settings", () => {
     expect(screen.queryByRole("button", { name: "Add food" })).not.toBeInTheDocument();
   });
 
+  it("does not let you type values that would be thrown away", async () => {
+    getProfile.mockRejectedValue(new Error("offline"));
+    const user = userEvent.setup();
+    render(<Settings />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Carbs g per hour")).toBeDisabled();
+    expect(screen.getByText(/couldn't load your fuelling settings/i)).toBeInTheDocument();
+  });
+
   it("does not clear fuelling settings when the profile never loaded", async () => {
     getProfile.mockRejectedValue(new Error("offline"));
     const user = userEvent.setup();

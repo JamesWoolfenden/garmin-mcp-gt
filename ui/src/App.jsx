@@ -255,11 +255,12 @@ const FUEL_FIELDS = [
 ];
 const MAX_RIDE_FOODS = 10;
 
-function FuelSettings({ targets, onTarget, foods, onFoods }) {
+function FuelSettings({ targets, onTarget, foods, onFoods, disabled }) {
   const setFood = (i, patch) => onFoods(foods.map((f, j) => (j === i ? { ...f, ...patch } : f)));
   return (
-    <fieldset style={{border:"none",padding:0,margin:0,display:"flex",flexDirection:"column",gap:"8px",fontSize:"13px",color:"var(--text)"}}>
+    <fieldset disabled={disabled} style={{border:"none",padding:0,margin:0,display:"flex",flexDirection:"column",gap:"8px",fontSize:"13px",color:"var(--text)"}}>
       <legend style={{padding:0,marginBottom:"4px"}}>Ride fuelling (leave blank to use the estimates)</legend>
+      {disabled && <span role="status">Couldn't load your fuelling settings yet, so they can't be changed.</span>}
       <div style={{display:"flex",gap:"6px",flexWrap:"wrap"}}>
         {FUEL_FIELDS.map(([key, label, max]) => (
           <label key={key} style={{flex:"1 1 110px"}}>
@@ -491,7 +492,7 @@ export function Settings() {
           </label>
           <FuelSettings targets={fuelTargets}
             onTarget={(key, value) => setFuelTargets(t => ({ ...t, [key]: value }))}
-            foods={rideFoods} onFoods={setRideFoods} />
+            foods={rideFoods} onFoods={setRideFoods} disabled={!fuelLoaded} />
           {saveError && <p role="alert" style={{fontSize:"13px",color:"var(--over)"}}>{saveError}</p>}
           <button className="log-btn" type="submit" disabled={loading}>
             {loading ? "Saving…" : "Save"}

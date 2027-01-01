@@ -143,3 +143,29 @@ def test_no_mismatch_note_when_food_matches():
 def test_bad_temperature(temp):
     with pytest.raises(ValueError):
         ride_fuelling(3, "easy", temp)
+
+
+def test_half_gram_totals_round_up():
+    assert ride_fuelling(3.5, "steady")["carbs"]["total_g"] == 263
+
+
+def test_missing_ftp_is_not_reported_as_missing_effort():
+    notes = ride_fuelling(2, avg_power=150)["notes"]
+    assert any("FTP" in n for n in notes)
+    assert not any("No effort" in n for n in notes)
+
+
+def test_mild_day_note_only_covers_what_is_estimated():
+    own = {"fluid_ml_per_h": 600, "sodium_mg_per_h": 700}
+    notes = ride_fuelling(3, "easy", overrides=own)["notes"]
+    assert not any("mild day" in n for n in notes)
+    notes = ride_fuelling(3, "easy", overrides={"fluid_ml_per_h": 600})["notes"]
+    (mild,) = [n for n in notes if "mild day" in n]
+    assert "sodium" in mild and "fluid" not in mild
+
+
+def test_same_name_foods_stay_apart():
+    foods = [{"name": "Gel", "carbs_g": 25}, {"name": "Gel", "carbs_g": 40}]
+    r = ride_fuelling(3, "steady", foods=foods)
+    assert sorted(c["name"] for c in r["carry"]) == ["Gel (25 g)", "Gel (40 g)"]
+    assert {s["item"] for s in r["schedule"]} == {"Gel (25 g)", "Gel (40 g)"}

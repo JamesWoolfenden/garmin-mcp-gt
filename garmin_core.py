@@ -1506,7 +1506,10 @@ def ride_fuelling(
             intensity = "easy" if ratio < 0.65 else "steady" if ratio <= 0.8 else "hard"
         else:
             intensity = "steady"
-            notes.append("No effort given, so this assumes a steady ride.")
+            why = (
+                "No FTP to judge your power against" if avg_power else "No effort given"
+            )
+            notes.append(f"{why}, so this assumes a steady ride.")
     if intensity not in FUEL_CARBS_LONG:
         raise ValueError("intensity must be easy, steady or hard")
     own = overrides or {}
@@ -1519,7 +1522,7 @@ def ride_fuelling(
     else:
         table = FUEL_CARBS_MEDIUM if duration_h < 2.5 else FUEL_CARBS_LONG
         rate = table[intensity]
-    total_g = round(rate * duration_h)
+    total_g = int(rate * duration_h + 0.5)  # halves round up, not to even
     if rate > 60:
         notes.append(
             "Above 60 g of carbs an hour needs a glucose and fructose mix, and "
@@ -1527,8 +1530,6 @@ def ride_fuelling(
         )
 
     fluid, sodium = _fuel_ranges(temp_c)
-    if temp_c is None:
-        notes.append("No temperature, so fluid and sodium assume a mild day.")
     sources = {}
     for key, name in (("fluid_ml_per_h", "fluid"), ("sodium_mg_per_h", "sodium")):
         sources[name] = "estimate"
@@ -1537,9 +1538,24 @@ def ride_fuelling(
             fluid, sodium = (value, sodium) if name == "fluid" else (fluid, value)
             sources[name] = "yours"
             notes.append(f"Your own {name} figure is not adjusted for heat.")
+    assumed = [name for name, source in sources.items() if source == "estimate"]
+    if temp_c is None and assumed:
+        notes.append(
+            f"No temperature, so the {' and '.join(assumed)} figures assume a mild day."
+        )
     notes.append("Drink to thirst; do not force down more than the fluid figure.")
 
     usable = [f for f in foods or [] if f.get("carbs_g", 0) > 0]
+    # Two sizes under one name must stay two things to pack.
+    sizes: dict[str, set] = {}
+    for f in usable:
+        sizes.setdefault(f["name"], set()).add(f["carbs_g"])
+    usable = [
+        {**f, "name": f"{f['name']} ({f['carbs_g']} g)"}
+        if len(sizes[f["name"]]) > 1
+        else f
+        for f in usable
+    ]
     schedule = _fuel_schedule(duration_h, total_g, usable or FUEL_DEFAULT_FOODS)
     carry: dict[str, dict] = {}
     for s in schedule:
@@ -1889,7 +1905,23 @@ def build_training_plan(
     if ev_days >= 2:
         out["event"]["distance_km"] = ev_dist
         out["event"]["climbing_m"] = ev_climb
+    under_way = ev_days >= 2 and 0 <= (today - event_date).days < ev_days
+    if under_way:
+        out["tour_in_progress"] = True
     if event_date < today:
+        if under_way:
+            # Size the tour day from the event itself; with no distance there is
+            # only a made-up baseline to go on, so leave it out.
+            if ev_dist:
+                out["tour"] = _tour_load(
+                    ev_days, ev_dist, ev_climb, _normalise_baseline(baseline)
+                )
+            out.update(
+                status="event_passed",
+                message=f"'{event.get('name')}' is under way, so there is no "
+                "training plan for these days.",
+            )
+            return out
         out.update(
             status="event_passed",
             message=f"The A event '{event.get('name')}' was on {event_date.isoformat()}"
