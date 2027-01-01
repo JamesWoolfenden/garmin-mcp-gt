@@ -1894,6 +1894,16 @@ def push_unsubscribe(body: dict, uid: str = Depends(current_user)):
 # -- Profile ------------------------------------------------------------------
 
 
+class RideFood(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    carbs_g: int = Field(ge=5, le=150)  # per item, from the packet
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _strip_name(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
+
 class ProfileUpdate(BaseModel):
     kcal_target: int | None = None
     nudge_times: list[str] | None = None
@@ -1913,6 +1923,13 @@ class ProfileUpdate(BaseModel):
     @classmethod
     def _strip_notes(cls, v: str | None) -> str | None:
         return v.strip() if v is not None else None
+
+    # Own per-hour fuelling figures (0 clears one) and the food carried on rides
+    # ([] goes back to the defaults).
+    fuel_carbs_g_per_h: int | None = Field(default=None, ge=0, le=150)
+    fuel_fluid_ml_per_h: int | None = Field(default=None, ge=0, le=2000)
+    fuel_sodium_mg_per_h: int | None = Field(default=None, ge=0, le=3000)
+    ride_foods: list[RideFood] | None = Field(default=None, max_length=10)
 
 
 # -- Target events (periodised plan) ----------------------------------------------
@@ -2044,7 +2061,53 @@ def update_profile(body: ProfileUpdate, uid: str = Depends(current_user)):
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if updates.get("coach_notes") == "":
         updates["coach_notes"] = None  # stored as NULL, not an empty string
+    for key in ("fuel_carbs_g_per_h", "fuel_fluid_ml_per_h", "fuel_sodium_mg_per_h"):
+        if updates.get(key) == 0:
+            updates[key] = None
     return upsert_profile(uid, updates)
+
+
+# -- Per-ride fuelling -------------------------------------------------------
+
+
+def _fuelling_for(
+    uid: str,
+    duration_h: float,
+    intensity: str | None,
+    temp_c: float | None,
+    avg_power: float | None = None,
+    ftp: float | None = None,
+) -> dict[str, Any]:
+    """ride_fuelling with this user's own figures and food list."""
+    from garmin_core import ride_fuelling
+
+    profile = get_profile(uid)
+    overrides = {
+        k: profile.get(f"fuel_{k}")
+        for k in ("carbs_g_per_h", "fluid_ml_per_h", "sodium_mg_per_h")
+    }
+    return ride_fuelling(
+        duration_h,
+        intensity,
+        temp_c,
+        overrides=overrides,
+        foods=profile.get("ride_foods"),
+        avg_power=avg_power,
+        ftp=ftp,
+    )
+
+
+@app.get("/fuelling")
+def fuelling(
+    duration_h: float = Query(gt=0, le=24, allow_inf_nan=False),
+    intensity: Literal["easy", "steady", "hard"] | None = None,
+    temp_c: float | None = Query(None, ge=-30, le=50, allow_inf_nan=False),
+    uid: str = Depends(current_user),
+) -> dict:
+    """Carbs, fluid and sodium per hour and in total for a ride, with the food to
+    carry and when to eat it. Estimates, unless the profile holds the rider's own
+    figures. No Garmin or weather calls."""
+    return _fuelling_for(uid, duration_h, intensity, temp_c)
 
 
 # -- Cycling forecast (weather rideability + today's readiness) --------------

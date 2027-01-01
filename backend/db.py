@@ -198,6 +198,10 @@ def _init_schema(conn: sqlite3.Connection) -> None:
         "ALTER TABLE user_profile ADD COLUMN goal_date TEXT",
         "ALTER TABLE user_profile ADD COLUMN goal_details TEXT",
         "ALTER TABLE user_profile ADD COLUMN coach_notes TEXT",
+        "ALTER TABLE user_profile ADD COLUMN fuel_carbs_g_per_h INTEGER",
+        "ALTER TABLE user_profile ADD COLUMN fuel_fluid_ml_per_h INTEGER",
+        "ALTER TABLE user_profile ADD COLUMN fuel_sodium_mg_per_h INTEGER",
+        "ALTER TABLE user_profile ADD COLUMN ride_foods TEXT",
         # multi-day events (a supported tour); existing rows become 1-day events
         "ALTER TABLE target_events ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 1",
         "ALTER TABLE target_events ADD COLUMN distance_km REAL",
@@ -631,6 +635,10 @@ DEFAULT_PROFILE = {
     "goal_date": None,
     "goal_details": None,
     "coach_notes": None,
+    "fuel_carbs_g_per_h": None,
+    "fuel_fluid_ml_per_h": None,
+    "fuel_sodium_mg_per_h": None,
+    "ride_foods": None,
 }
 
 
@@ -644,6 +652,8 @@ def get_profile(user_id: str) -> dict:
         return {**DEFAULT_PROFILE, "user_id": user_id}
     d = dict(row)
     d["nudge_times"] = json.loads(d["nudge_times"])
+    if d.get("ride_foods"):
+        d["ride_foods"] = json.loads(d["ride_foods"])
     return d
 
 
@@ -653,10 +663,18 @@ def upsert_profile(user_id: str, updates: dict) -> dict:
     get_db().execute(
         "INSERT OR REPLACE INTO user_profile "
         "(user_id, kcal_target, nudge_times, timezone, height_cm, waist_cm, latitude, longitude, "
-        "goal_name, goal_date, goal_details, coach_notes) "
+        "goal_name, goal_date, goal_details, coach_notes, "
+        "fuel_carbs_g_per_h, fuel_fluid_ml_per_h, fuel_sodium_mg_per_h, ride_foods) "
         "VALUES (:user_id, :kcal_target, :nudge_times, :timezone, :height_cm, :waist_cm, :latitude, :longitude, "
-        ":goal_name, :goal_date, :goal_details, :coach_notes)",
-        {**merged, "nudge_times": json.dumps(merged["nudge_times"])},
+        ":goal_name, :goal_date, :goal_details, :coach_notes, "
+        ":fuel_carbs_g_per_h, :fuel_fluid_ml_per_h, :fuel_sodium_mg_per_h, :ride_foods)",
+        {
+            **merged,
+            "nudge_times": json.dumps(merged["nudge_times"]),
+            "ride_foods": json.dumps(merged["ride_foods"])
+            if merged.get("ride_foods")
+            else None,
+        },
     )
     get_db().commit()
     return get_profile(user_id)
