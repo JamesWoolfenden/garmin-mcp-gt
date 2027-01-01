@@ -185,3 +185,13 @@ def test_chat_does_not_open_garmin(api, monkeypatch):
     assert "get_ride_fuelling" in [
         t["name"] for t in client.messages.create.call_args_list[0].kwargs["tools"]
     ]
+
+
+def test_tool_rejects_fahrenheit_temperature(api):
+    assert "temp_c" in _tool({"duration_h": 3, "temp_c": 77})["error"]
+
+
+def test_tool_description_points_at_tools_that_have_the_data():
+    (tool,) = [t for t in m._GARMIN_TOOLS if t["name"] == "get_ride_fuelling"]
+    for name in ("get_recent_activities", "get_activity_weather"):
+        assert name in tool["description"]

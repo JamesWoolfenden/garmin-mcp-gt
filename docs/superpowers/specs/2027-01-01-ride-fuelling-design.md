@@ -83,7 +83,9 @@ energy bar 40 g, banana 25 g.
 Eating slots are every 20 minutes, starting at 0:20 and stopping at least 15 minutes
 before the end. The whole ride's carbohydrate is spread evenly over those slots, so
 the food carried matches the total. At each slot, while the shortfall is at least half
-the next food in the list, eat it and move to the following food. The output is the
+the next food in the list, eat it and move to the following food; a food too big for
+the shortfall is skipped in favour of one that fits. A note says so when the food
+comes to noticeably more or less than the target. The output is the
 timed schedule plus the count of each item to carry. The count is taken from the
 schedule, so the two always agree.
 
@@ -117,7 +119,8 @@ Tour: 16 days, about N g carbs and N L fluid per day
 - Share the plan and forecast data the tab already loads; do not add a second
   Garmin request.
 - Multi-day line: shown when the A event lasts more than one day, using the tour's
-  daily hours the plan already computes, at easy effort. When this week has
+  daily hours the plan already computes, at easy effort and for a mild day (today's
+  forecast says nothing about a tour months away). When this week has
   back-to-back days, show the same per-day line for those.
 
 ## Tests

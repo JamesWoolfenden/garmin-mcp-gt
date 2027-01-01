@@ -3000,8 +3000,9 @@ _GARMIN_TOOLS = [
             "Carbs, fluid and sodium per hour and in total for one ride, with the food "
             "to carry and when to eat it, using the user's own figures and food list "
             "where set. Use for what to eat or drink on a ride. For a past ride, pass "
-            "its duration, temperature and average power from get_activity_detail, "
-            "and the FTP. Fluid and sodium are estimates unless marked 'yours'; say so."
+            "its duration from get_recent_activities, temperature from "
+            "get_activity_weather, average power from get_activity_detail and FTP "
+            "from get_cycling_ftp. Fluid and sodium are estimates unless marked 'yours'; say so."
         ),
         "input_schema": {
             "type": "object",

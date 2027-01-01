@@ -65,18 +65,40 @@ export const deleteEvent = (id) => changesPlan(req(`/events/${encodeURIComponent
 // The Ride tab's plan section and fuelling card load together: share one request,
 // but never one started before an event was added or removed.
 let planRequest = null;
+let lastPlan = null; // { token, plan }: never handed to another sign-in
+const planListeners = new Set();
+const forgetPlan = () => { planRequest = null; lastPlan = null; };
 function changesPlan(change) {
-  planRequest = null;
-  return change.finally(() => { planRequest = null; });
+  forgetPlan();
+  return change.finally(forgetPlan);
 }
 export function getTrainingPlan() {
   if (!planRequest) {
-    const request = req("/training-plan").finally(() => {
+    const request = (async () => {
+      const token = await getIdToken();
+      const plan = await req("/training-plan");
+      if (planRequest === request) {
+        lastPlan = { token, plan };
+        planListeners.forEach((fn) => fn(plan));
+      }
+      return plan;
+    })().finally(() => {
       if (planRequest === request) planRequest = null;
     });
     planRequest = request;
   }
   return planRequest;
+}
+// For a second reader of the plan: the one already loading or loaded, so that
+// showing it never costs another Garmin request.
+export async function latestTrainingPlan() {
+  const token = await getIdToken();
+  if (!planRequest && lastPlan && lastPlan.token === token) return lastPlan.plan;
+  return getTrainingPlan();
+}
+export function onTrainingPlan(listener) {
+  planListeners.add(listener);
+  return () => planListeners.delete(listener);
 }
 export const getFuelling = (durationH, intensity, tempC) =>
   req(`/fuelling?duration_h=${encodeURIComponent(durationH)}&intensity=${encodeURIComponent(intensity)}` +

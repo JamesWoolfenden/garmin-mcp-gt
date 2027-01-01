@@ -12,6 +12,8 @@ vi.mock("../firebase", () => ({
 }));
 
 vi.mock("../lib/api", () => ({
+  latestTrainingPlan: vi.fn(() => new Promise(() => {})),
+  onTrainingPlan: vi.fn(() => () => {}),
   getFuelling: vi.fn(() => new Promise(() => {})),
   getCyclingForecast: vi.fn(),
   getProgression: vi.fn(),

@@ -307,6 +307,7 @@ export function Settings() {
   const [rideFoods, setRideFoods] = useState([]);
   // Blank fuelling fields clear what is saved, so only send them once loaded.
   const [fuelLoaded, setFuelLoaded] = useState(false);
+  const [saveError, setSaveError] = useState(null);
   const [locating, setLocating] = useState(false);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -358,6 +359,12 @@ export function Settings() {
 
   const save = async (e) => {
     e.preventDefault();
+    // A food with only one of name or carbs would be dropped, deleting it.
+    if (rideFoods.some(f => !f.name.trim() !== !f.carbs_g)) {
+      setSaveError("Each ride food needs both a name and carbs. Fill it in or remove the row.");
+      return;
+    }
+    setSaveError(null);
     setLoading(true);
     try {
       const times = nudgeTimes.split(",").map(t => t.trim()).filter(Boolean);
@@ -485,6 +492,7 @@ export function Settings() {
           <FuelSettings targets={fuelTargets}
             onTarget={(key, value) => setFuelTargets(t => ({ ...t, [key]: value }))}
             foods={rideFoods} onFoods={setRideFoods} />
+          {saveError && <p role="alert" style={{fontSize:"13px",color:"var(--over)"}}>{saveError}</p>}
           <button className="log-btn" type="submit" disabled={loading}>
             {loading ? "Saving…" : "Save"}
           </button>

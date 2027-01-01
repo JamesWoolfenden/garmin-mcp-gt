@@ -1468,13 +1468,19 @@ def _fuel_schedule(duration_h: float, total_g: int, foods: list[dict]) -> list[d
     eaten = 0
     nxt = 0
     for i, at in enumerate(slots):
-        while per_slot * (i + 1) - eaten >= foods[nxt]["carbs_g"] / 2:
-            food = foods[nxt]
+        while True:
+            short = per_slot * (i + 1) - eaten
+            # next in the rotation, skipping any too big for what is due
+            order = [(nxt + k) % len(foods) for k in range(len(foods))]
+            pick = next((j for j in order if short >= foods[j]["carbs_g"] / 2), None)
+            if pick is None:
+                break
+            food = foods[pick]
             schedule.append(
                 {"at_min": at, "item": food["name"], "carbs_g": food["carbs_g"]}
             )
             eaten += food["carbs_g"]
-            nxt = (nxt + 1) % len(foods)
+            nxt = (pick + 1) % len(foods)
     return schedule
 
 
@@ -1491,6 +1497,8 @@ def ride_fuelling(
     `overrides` are the rider's own per-hour figures and replace the estimates."""
     if not 0 < duration_h <= FUEL_MAX_HOURS:  # also rejects NaN and infinity
         raise ValueError(f"duration_h must be above 0 and at most {FUEL_MAX_HOURS}")
+    if temp_c is not None and not -30 <= temp_c <= 50:
+        raise ValueError("temp_c must be in Celsius, between -30 and 50")
     notes: list[str] = []
     if intensity is None:
         if avg_power and ftp and avg_power > 0 and ftp > 0:
@@ -1540,6 +1548,12 @@ def ride_fuelling(
         )
         item["count"] += 1
         item["carbs_g"] += s["carbs_g"]
+    planned_g = sum(c["carbs_g"] for c in carry.values())
+    if abs(planned_g - total_g) >= max(15, 0.15 * total_g):
+        notes.append(
+            f"The food listed comes to {planned_g} g against a target of {total_g} g. "
+            "Adjust what you carry, or add a food with fewer carbs per item."
+        )
     return {
         "duration_h": duration_h,
         "intensity": intensity,
@@ -1557,7 +1571,7 @@ def ride_fuelling(
         },
         "schedule": [{"at_min": s["at_min"], "item": s["item"]} for s in schedule],
         "carry": list(carry.values()),
-        "carbs_planned_g": sum(c["carbs_g"] for c in carry.values()),
+        "carbs_planned_g": planned_g,
         "notes": notes,
     }
 

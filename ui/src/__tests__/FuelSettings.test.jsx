@@ -66,16 +66,24 @@ describe("fuelling settings", () => {
     expect(sent.fuel_sodium_mg_per_h).toBe(0);
   });
 
-  it("adds a food and skips half-filled rows", async () => {
+  it("adds a food and ignores a blank row", async () => {
     const user = userEvent.setup();
     await openSettings(user);
     await user.click(screen.getByRole("button", { name: "Add food" }));
     await user.type(screen.getByLabelText("Food 2 name"), "Dates");
     await user.type(screen.getByLabelText("Food 2 carbs g"), "18");
     await user.click(screen.getByRole("button", { name: "Add food" }));
-    await user.type(screen.getByLabelText("Food 3 name"), "No carbs yet");
     const sent = await save(user);
     expect(sent.ride_foods).toEqual([{ name: "Fig roll", carbs_g: 15 }, { name: "Dates", carbs_g: 18 }]);
+  });
+
+  it("will not save a half-filled food row, which would delete it", async () => {
+    const user = userEvent.setup();
+    await openSettings(user);
+    await user.clear(screen.getByLabelText("Food 1 carbs g"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/both a name and carbs/i);
+    expect(updateProfile).not.toHaveBeenCalled();
   });
 
   it("sends an empty list when every food is removed", async () => {

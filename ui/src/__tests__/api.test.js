@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../firebase", () => ({ getIdToken: vi.fn().mockResolvedValue("t") }));
 
-import { getTrainingPlan, getFuelling, createEvent } from "../lib/api";
+import { getTrainingPlan, latestTrainingPlan, onTrainingPlan, getFuelling, createEvent } from "../lib/api";
+import { getIdToken } from "../firebase";
 
 describe("api", () => {
   beforeEach(() => {
@@ -23,6 +24,32 @@ describe("api", () => {
     const after = getTrainingPlan();
     await Promise.all([before, created, after]);
     expect(urls().filter((u) => u.endsWith("/training-plan"))).toHaveLength(2);
+  });
+
+  it("reuses the last plan instead of asking Garmin again", async () => {
+    getIdToken.mockResolvedValue("reuse");
+    await getTrainingPlan();
+    await latestTrainingPlan();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reuse a plan across sign-ins or event changes", async () => {
+    getIdToken.mockResolvedValue("first");
+    await getTrainingPlan();
+    getIdToken.mockResolvedValue("second");
+    await latestTrainingPlan();
+    await createEvent("x", "2027-05-02", "A");
+    await latestTrainingPlan();
+    expect(urls().filter((u) => u.endsWith("/training-plan"))).toHaveLength(3);
+  });
+
+  it("tells subscribers about each newly loaded plan", async () => {
+    const seen = vi.fn();
+    const stop = onTrainingPlan(seen);
+    await getTrainingPlan();
+    stop();
+    await getTrainingPlan();
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 
   it("leaves temp_c out when there is no temperature", async () => {

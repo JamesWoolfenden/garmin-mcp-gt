@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { getFuelling, getTrainingPlan } from "./lib/api";
+import { getFuelling, latestTrainingPlan, onTrainingPlan } from "./lib/api";
 import { currentWeekIndex } from "./lib/plan";
 
 const DEFAULT_HOURS = 2;
@@ -37,12 +37,13 @@ function useFuelling(hours, intensity, temp) {
   return state;
 }
 
-function PerDay({ title, days, hours, temp }) {
+function PerDay({ title, days, hours, temp, assumes = "" }) {
   const { data } = useFuelling(hours, "easy", temp);
   if (!data) return null;
   return (
     <p style={line}>
-      {`${title}: ${days} days, about ${data.carbs.total_g} g carbs and ${litres(data.fluid.total_ml)} L fluid per day`}
+      {`${title}: ${days} days, about ${data.carbs.total_g} g carbs and ${litres(data.fluid.total_ml)} L fluid per day` +
+        (data.fluid.source === "estimate" ? ` (estimate${assumes})` : "")}
     </p>
   );
 }
@@ -55,11 +56,13 @@ export function Fuelling({ forecastTemp }) {
 
   useEffect(() => {
     let cancelled = false;
-    getTrainingPlan().then(
+    // The plan section's Retry or a changed event loads a newer plan.
+    const stop = onTrainingPlan((plan) => { if (!cancelled) setLoaded({ plan }); });
+    latestTrainingPlan().then(
       (plan) => { if (!cancelled) setLoaded({ plan }); },
       () => { if (!cancelled) setLoaded({ plan: null }); },
     );
-    return () => { cancelled = true; };
+    return () => { cancelled = true; stop(); };
   }, []);
 
   const defaults = loaded ? planDefaults(loaded.plan) : null;
@@ -114,7 +117,9 @@ export function Fuelling({ forecastTemp }) {
           )}
         </>
       )}
-      {tour?.days > 1 && <PerDay title="Tour" days={tour.days} hours={tour.daily_hours} temp={temp} />}
+      {tour?.days > 1 && (
+        <PerDay title="Tour" days={tour.days} hours={tour.daily_hours} temp={null} assumes=" for a mild day, more in heat" />
+      )}
       {b2b && <PerDay title="This week's back-to-back" days={b2b.days} hours={b2b.hours_per_day} temp={temp} />}
       {data?.notes?.length > 0 && (
         <ul style={{ ...muted, margin: "6px 0 0 18px" }}>

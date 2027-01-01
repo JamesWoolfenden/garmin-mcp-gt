@@ -108,3 +108,38 @@ def test_bad_duration(bad):
 def test_unknown_intensity():
     with pytest.raises(ValueError):
         ride_fuelling(2, "flat")
+
+
+def _foods(*grams):
+    return [{"name": f"F{g}", "carbs_g": g} for g in grams]
+
+
+def _mismatch(r):
+    return [n for n in r["notes"] if "comes to" in n]
+
+
+def test_too_big_item_does_not_block_a_smaller_one():
+    r = ride_fuelling(1, "easy", foods=_foods(80, 25))
+    assert [c["name"] for c in r["carry"]] == ["F25"]
+
+
+def test_says_when_no_food_fits():
+    r = ride_fuelling(1, "easy", foods=_foods(80))
+    assert r["carry"] == []
+    assert _mismatch(r) and "0 g" in _mismatch(r)[0] and "30 g" in _mismatch(r)[0]
+
+
+def test_says_when_food_overshoots_the_target():
+    r = ride_fuelling(1, "steady")  # 65 g of food against 45 g
+    assert "65 g" in _mismatch(r)[0] and "45 g" in _mismatch(r)[0]
+
+
+def test_no_mismatch_note_when_food_matches():
+    assert not _mismatch(ride_fuelling(3.5, "steady"))
+    assert not _mismatch(ride_fuelling(0.5, "steady"))
+
+
+@pytest.mark.parametrize("temp", [-31, 51, 77, float("nan")])
+def test_bad_temperature(temp):
+    with pytest.raises(ValueError):
+        ride_fuelling(3, "easy", temp)

@@ -4,11 +4,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../lib/api", () => ({
   getFuelling: vi.fn(),
-  getTrainingPlan: vi.fn(),
+  latestTrainingPlan: vi.fn(),
+  onTrainingPlan: vi.fn(),
 }));
 
 import { Fuelling } from "../Fuelling.jsx";
-import { getFuelling, getTrainingPlan } from "../lib/api";
+import { getFuelling, latestTrainingPlan, onTrainingPlan } from "../lib/api";
 
 const week = (over = {}) => ({
   week_start: "2020-01-06", long_ride_hours: 3.5, back_to_back: null, ...over,
@@ -37,7 +38,8 @@ const duration = () => screen.getByLabelText(/Duration/);
 
 describe("Fuelling", () => {
   beforeEach(() => {
-    getTrainingPlan.mockReset().mockResolvedValue(plan());
+    latestTrainingPlan.mockReset().mockResolvedValue(plan());
+    onTrainingPlan.mockReset().mockReturnValue(() => {});
     getFuelling.mockReset().mockImplementation(async (h) => fuel(h));
   });
 
@@ -50,7 +52,7 @@ describe("Fuelling", () => {
   });
 
   it("falls back to 2 h and says why", async () => {
-    getTrainingPlan.mockRejectedValue(new Error("502"));
+    latestTrainingPlan.mockRejectedValue(new Error("502"));
     render(<Fuelling forecastTemp={null} />);
     await waitFor(() => expect(getFuelling).toHaveBeenLastCalledWith(2, "steady", null));
     expect(screen.getByText(/training plan.*2 h/i)).toBeInTheDocument();
@@ -58,7 +60,7 @@ describe("Fuelling", () => {
 
   it("keeps what the rider typed", async () => {
     const slow = deferred();
-    getTrainingPlan.mockReturnValue(slow.promise);
+    latestTrainingPlan.mockReturnValue(slow.promise);
     const user = userEvent.setup();
     const { rerender } = render(<Fuelling forecastTemp={null} />);
     await user.type(duration(), "5");
@@ -111,18 +113,30 @@ describe("Fuelling", () => {
   });
 
   it("shows the tour and back-to-back per-day lines", async () => {
-    getTrainingPlan.mockResolvedValue(plan({
+    latestTrainingPlan.mockResolvedValue(plan({
       tour: { days: 16, daily_hours: 6 },
       weeks: [week({ back_to_back: { days: 2, hours_per_day: 3 } })],
     }));
     render(<Fuelling forecastTemp={17} />);
-    expect(await screen.findByText("Tour: 16 days, about 450 g carbs and 3-4.5 L fluid per day")).toBeInTheDocument();
-    expect(await screen.findByText("This week's back-to-back: 2 days, about 225 g carbs and 1.5-2.3 L fluid per day")).toBeInTheDocument();
-    expect(getFuelling).toHaveBeenCalledWith(6, "easy", 17);
+    expect(await screen.findByText("Tour: 16 days, about 450 g carbs and 3-4.5 L fluid per day (estimate for a mild day, more in heat)")).toBeInTheDocument();
+    expect(await screen.findByText("This week's back-to-back: 2 days, about 225 g carbs and 1.5-2.3 L fluid per day (estimate)")).toBeInTheDocument();
+    // the tour is months away: today's weather says nothing about it
+    expect(getFuelling).toHaveBeenCalledWith(6, "easy", null);
+  });
+
+  it("follows a plan that loads later", async () => {
+    let publish;
+    onTrainingPlan.mockImplementation((fn) => { publish = fn; return () => {}; });
+    latestTrainingPlan.mockRejectedValue(new Error("502"));
+    render(<Fuelling forecastTemp={17} />);
+    await screen.findByText(/training plan.*2 h/i);
+    await act(async () => publish(plan()));
+    expect(duration()).toHaveValue(3.5);
+    expect(screen.queryByText(/training plan.*2 h/i)).not.toBeInTheDocument();
   });
 
   it("has no tour line for a one-day event", async () => {
-    getTrainingPlan.mockResolvedValue(plan({ tour: { days: 1, daily_hours: 6 } }));
+    latestTrainingPlan.mockResolvedValue(plan({ tour: { days: 1, daily_hours: 6 } }));
     render(<Fuelling forecastTemp={17} />);
     await screen.findByText(/75 g carbs\/h/);
     expect(screen.queryByText(/Tour:/)).not.toBeInTheDocument();
