@@ -248,6 +248,50 @@ function Chat() {
   );
 }
 
+const FUEL_FIELDS = [
+  ["fuel_carbs_g_per_h", "Carbs g per hour", 150],
+  ["fuel_fluid_ml_per_h", "Fluid ml per hour", 2000],
+  ["fuel_sodium_mg_per_h", "Sodium mg per hour", 3000],
+];
+const MAX_RIDE_FOODS = 10;
+
+function FuelSettings({ targets, onTarget, foods, onFoods }) {
+  const setFood = (i, patch) => onFoods(foods.map((f, j) => (j === i ? { ...f, ...patch } : f)));
+  return (
+    <fieldset style={{border:"none",padding:0,margin:0,display:"flex",flexDirection:"column",gap:"8px",fontSize:"13px",color:"var(--text)"}}>
+      <legend style={{padding:0,marginBottom:"4px"}}>Ride fuelling (leave blank to use the estimates)</legend>
+      <div style={{display:"flex",gap:"6px",flexWrap:"wrap"}}>
+        {FUEL_FIELDS.map(([key, label, max]) => (
+          <label key={key} style={{flex:"1 1 110px"}}>
+            {label}
+            <input className="log-input" type="number" min="0" max={max} value={targets[key] ?? ""}
+              onChange={e => onTarget(key, e.target.value)}
+              style={{display:"block",width:"100%",marginTop:"4px"}} />
+          </label>
+        ))}
+      </div>
+      <span>Ride food (carbs per item, from the packet)</span>
+      {foods.length === 0 && (
+        <span style={{fontSize:"11px",color:"var(--muted)"}}>Using the defaults: gel 25 g, energy bar 40 g, banana 25 g.</span>
+      )}
+      {foods.map((f, i) => (
+        <div key={i} style={{display:"flex",gap:"6px"}}>
+          <input className="log-input" type="text" maxLength={40} value={f.name} placeholder="Food"
+            aria-label={`Food ${i + 1} name`} onChange={e => setFood(i, { name: e.target.value })} style={{flex:1}} />
+          <input className="log-input" type="number" min="5" max="150" value={f.carbs_g} placeholder="g"
+            aria-label={`Food ${i + 1} carbs g`} onChange={e => setFood(i, { carbs_g: e.target.value })} style={{width:"70px"}} />
+          <button type="button" className="delete-btn" aria-label={`Remove food ${i + 1}`}
+            onClick={() => onFoods(foods.filter((_, j) => j !== i))}>✕</button>
+        </div>
+      ))}
+      {foods.length < MAX_RIDE_FOODS && (
+        <button type="button" className="link-btn" style={{alignSelf:"flex-start"}}
+          onClick={() => onFoods([...foods, { name: "", carbs_g: "" }])}>Add food</button>
+      )}
+    </fieldset>
+  );
+}
+
 export function Settings() {
   const [kcalTarget, setKcalTarget] = useState("");
   const [nudgeTimes, setNudgeTimes] = useState("");
@@ -259,6 +303,10 @@ export function Settings() {
   const [goalDate, setGoalDate] = useState("");
   const [goalDetails, setGoalDetails] = useState("");
   const [coachNotes, setCoachNotes] = useState("");
+  const [fuelTargets, setFuelTargets] = useState({});
+  const [rideFoods, setRideFoods] = useState([]);
+  // Blank fuelling fields clear what is saved, so only send them once loaded.
+  const [fuelLoaded, setFuelLoaded] = useState(false);
   const [locating, setLocating] = useState(false);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -275,6 +323,9 @@ export function Settings() {
     setGoalDate(p.goal_date || "");
     setGoalDetails(p.goal_details || "");
     setCoachNotes(p.coach_notes || "");
+    setFuelTargets(Object.fromEntries(FUEL_FIELDS.map(([key]) => [key, p[key] ? String(p[key]) : ""])));
+    setRideFoods((p.ride_foods || []).map(f => ({ name: f.name, carbs_g: String(f.carbs_g) })));
+    setFuelLoaded(true);
     setSaved(p);
   };
 
@@ -322,6 +373,12 @@ export function Settings() {
         goal_date: goalDate,
         goal_details: goalDetails.trim(),
         coach_notes: coachNotes.trim(),
+        ...(fuelLoaded ? {
+          ...Object.fromEntries(FUEL_FIELDS.map(([key]) => [key, parseInt(fuelTargets[key], 10) || 0])),
+          ride_foods: rideFoods
+            .filter(f => f.name.trim() && f.carbs_g)
+            .map(f => ({ name: f.name.trim(), carbs_g: parseInt(f.carbs_g, 10) })),
+        } : {}),
       };
       const saved = await updateProfile(updates);
       applyProfile(saved);
@@ -425,6 +482,9 @@ export function Settings() {
               <span>{coachNotes.length} / 1000</span>
             </span>
           </label>
+          <FuelSettings targets={fuelTargets}
+            onTarget={(key, value) => setFuelTargets(t => ({ ...t, [key]: value }))}
+            foods={rideFoods} onFoods={setRideFoods} />
           <button className="log-btn" type="submit" disabled={loading}>
             {loading ? "Saving…" : "Save"}
           </button>
