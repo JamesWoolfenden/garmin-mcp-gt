@@ -1,5 +1,7 @@
 """Fuelling profile settings, GET /fuelling and the Ask tool."""
 
+from unittest.mock import MagicMock
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -111,3 +113,75 @@ def test_no_garmin(api, monkeypatch):
 
     monkeypatch.setattr(m, "GarminSession", boom)
     assert _fuel(api).status_code == 200
+
+
+# -- Ask tool -----------------------------------------------------------------
+
+
+def _tool(tool_input, client=None):
+    return m._execute_garmin_tool("get_ride_fuelling", tool_input, UID, client)
+
+
+def test_tool_runs_without_garmin(api):
+    assert _tool({"duration_h": 3})["carbs"]["g_per_h"] == 75
+
+
+def test_tool_accepts_numeric_strings(api):
+    out = _tool({"duration_h": "3.5", "avg_power_w": "170", "ftp_w": 200})
+    assert out["duration_h"] == 3.5 and out["intensity"] == "hard"
+
+
+def test_tool_ignores_non_finite_extras(api):
+    out = _tool({"duration_h": 3, "temp_c": "nan", "avg_power_w": "inf", "ftp_w": 200})
+    assert out["temp_c"] is None and out["intensity"] == "steady"
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {},
+        {"duration_h": -2},
+        {"duration_h": "nan"},
+        {"duration_h": "all day"},
+        {"duration_h": None},
+        {"duration_h": 3, "intensity": "flat"},
+        {"duration_h": 3, "intensity": ["easy"]},
+    ],
+)
+def test_tool_bad_input(api, tool_input):
+    error = _tool(tool_input)["error"]
+    assert "duration_h" in error or "intensity" in error
+
+
+def test_chat_does_not_open_garmin(api, monkeypatch):
+    def block(**kw):
+        b = MagicMock()
+        for k, v in kw.items():
+            setattr(b, k, v)
+        return b
+
+    def boom(*a, **k):
+        raise AssertionError("GarminSession must not be used")
+
+    use = block(
+        type="tool_use", name="get_ride_fuelling", id="t1", input={"duration_h": 3}
+    )
+    text = MagicMock(spec=["text", "type"])
+    text.text, text.type = "eat", "text"
+    client = MagicMock()
+    client.messages.create.side_effect = [
+        block(stop_reason="tool_use", content=[use]),
+        block(stop_reason="end_turn", content=[text]),
+    ]
+    monkeypatch.setattr(m, "ANTHROPIC_CLIENT", client)
+    monkeypatch.setattr(m, "GarminSession", boom)
+    monkeypatch.setattr(m, "save_chat_message", lambda *a, **k: None)
+    monkeypatch.setattr(m, "latest_model", lambda family: "model-x")
+    assert api.post("/chat", json={"message": "what do I eat"}).json() == {
+        "response": "eat"
+    }
+    sent = client.messages.create.call_args_list[1].kwargs["messages"]
+    assert '"g_per_h": 75' in sent[-1]["content"][0]["content"]
+    assert "get_ride_fuelling" in [
+        t["name"] for t in client.messages.create.call_args_list[0].kwargs["tools"]
+    ]

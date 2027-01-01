@@ -16,6 +16,7 @@ Endpoints:
 
 import asyncio
 import json
+import math
 from contextlib import AsyncExitStack, asynccontextmanager
 import os
 import re
@@ -2994,6 +2995,27 @@ _GARMIN_TOOLS = [
         },
     },
     {
+        "name": "get_ride_fuelling",
+        "description": (
+            "Carbs, fluid and sodium per hour and in total for one ride, with the food "
+            "to carry and when to eat it, using the user's own figures and food list "
+            "where set. Use for what to eat or drink on a ride. For a past ride, pass "
+            "its duration, temperature and average power from get_activity_detail, "
+            "and the FTP. Fluid and sodium are estimates unless marked 'yours'; say so."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "duration_h": {"type": "number", "description": "Ride length in hours"},
+                "intensity": {"type": "string", "enum": ["easy", "steady", "hard"]},
+                "temp_c": {"type": "number", "description": "Temperature in C"},
+                "avg_power_w": {"type": "number"},
+                "ftp_w": {"type": "number"},
+            },
+            "required": ["duration_h"],
+        },
+    },
+    {
         "name": "get_food_log",
         "description": (
             "Get the user's food diary entries logged in the Fuel app for a given date. "
@@ -3013,6 +3035,35 @@ _GARMIN_TOOLS = [
         },
     },
 ]
+
+
+def _finite_or_none(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _fuelling_tool(tool_input: dict, uid: str) -> dict[str, Any]:
+    """get_ride_fuelling: the model's input is untrusted, so coerce it here."""
+    duration = _finite_or_none(tool_input.get("duration_h"))
+    intensity = tool_input.get("intensity") or None
+    if duration is None:
+        return {"error": "duration_h (the ride length in hours) is required"}
+    if intensity not in (None, "easy", "steady", "hard"):
+        return {"error": "intensity must be easy, steady or hard"}
+    try:
+        return _fuelling_for(
+            uid,
+            duration,
+            intensity,
+            _finite_or_none(tool_input.get("temp_c")),
+            avg_power=_finite_or_none(tool_input.get("avg_power_w")),
+            ftp=_finite_or_none(tool_input.get("ftp_w")),
+        )
+    except ValueError as e:
+        return {"error": str(e)}
 
 
 def _execute_garmin_tool(tool_name: str, tool_input: dict, uid: str, client) -> Any:
@@ -3054,6 +3105,9 @@ def _execute_garmin_tool(tool_name: str, tool_input: dict, uid: str, client) -> 
                 "fat_g": total_fat,
             },
         }
+
+    if tool_name == "get_ride_fuelling":
+        return _fuelling_tool(tool_input, uid)
 
     g = client
     today = user_today(uid)
@@ -3443,7 +3497,7 @@ async def chat(req: ChatRequest, uid: str = Depends(current_user)):
         )
     system += (
         " For numbers, call get_training_plan, get_power_curve or get_cycling_ftp rather "
-        "than guessing. The plan is generic advice, not coaching. For climbing, power per "
+        "than guessing. For what to eat or drink on a ride, call get_ride_fuelling. The plan is generic advice, not coaching. For climbing, power per "
         "kilo (FTP divided by body weight) is the main lever."
     )
     context = chat_user_context(uid, profile)
@@ -3520,7 +3574,11 @@ async def chat(req: ChatRequest, uid: str = Depends(current_user)):
                 if block.type == "tool_use":
                     tools_used.append(block.name)
                     try:
-                        if block.name != "get_food_log" and garmin_client is None:
+                        needs_garmin = block.name not in (
+                            "get_food_log",
+                            "get_ride_fuelling",
+                        )
+                        if needs_garmin and garmin_client is None:
                             garmin_session = GarminSession(uid)
                             garmin_client = await run_in_threadpool(
                                 garmin_session.__enter__
