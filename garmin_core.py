@@ -1431,6 +1431,137 @@ def courses_from(g, limit: int = 20) -> list[dict[str, Any]]:
     ]
 
 
+# Per-ride fuelling: what to eat and drink on the bike. Generic starting points to
+# be tuned in training, not measurements of the rider.
+FUEL_DEFAULT_FOODS = [
+    {"name": "Gel", "carbs_g": 25},
+    {"name": "Energy bar", "carbs_g": 40},
+    {"name": "Banana", "carbs_g": 25},
+]
+FUEL_MAX_HOURS = 24
+FUEL_CARBS_MEDIUM = {"easy": 30, "steady": 45, "hard": 60}  # 1 h to under 2.5 h
+FUEL_CARBS_LONG = {"easy": 60, "steady": 75, "hard": 90}  # 2.5 h and over
+FUEL_SLOT_MIN = 20
+FUEL_LAST_SLOT_BEFORE_END_MIN = 15
+
+
+def _fuel_ranges(temp_c: float | None) -> tuple[list[int], list[int]]:
+    """(fluid ml/h, sodium mg/h) as [low, high] for the temperature."""
+    if temp_c is None:
+        return [500, 750], [500, 800]
+    if temp_c <= 15:
+        return [400, 600], [300, 600]
+    if temp_c <= 25:
+        return [500, 750], [500, 800]
+    return [700, 1000], [700, 1000]
+
+
+def _fuel_schedule(duration_h: float, total_g: int, foods: list[dict]) -> list[dict]:
+    """One food per eating slot (more if needed), spreading the whole ride's carbs
+    over the slots so that what is carried matches the total."""
+    last = duration_h * 60 - FUEL_LAST_SLOT_BEFORE_END_MIN
+    slots = [t for t in range(FUEL_SLOT_MIN, int(last) + 1, FUEL_SLOT_MIN)]
+    if not total_g or not slots:
+        return []
+    per_slot = total_g / len(slots)
+    schedule: list[dict] = []
+    eaten = 0
+    nxt = 0
+    for i, at in enumerate(slots):
+        while per_slot * (i + 1) - eaten >= foods[nxt]["carbs_g"] / 2:
+            food = foods[nxt]
+            schedule.append(
+                {"at_min": at, "item": food["name"], "carbs_g": food["carbs_g"]}
+            )
+            eaten += food["carbs_g"]
+            nxt = (nxt + 1) % len(foods)
+    return schedule
+
+
+def ride_fuelling(
+    duration_h: float,
+    intensity: str | None = None,
+    temp_c: float | None = None,
+    overrides: dict | None = None,
+    foods: list[dict] | None = None,
+    avg_power: float | None = None,
+    ftp: float | None = None,
+) -> dict[str, Any]:
+    """Carbs, fluid and sodium for a ride, with food to carry and when to eat it.
+    `overrides` are the rider's own per-hour figures and replace the estimates."""
+    if not 0 < duration_h <= FUEL_MAX_HOURS:  # also rejects NaN and infinity
+        raise ValueError(f"duration_h must be above 0 and at most {FUEL_MAX_HOURS}")
+    notes: list[str] = []
+    if intensity is None:
+        if avg_power and ftp and avg_power > 0 and ftp > 0:
+            ratio = avg_power / ftp
+            intensity = "easy" if ratio < 0.65 else "steady" if ratio <= 0.8 else "hard"
+        else:
+            intensity = "steady"
+            notes.append("No effort given, so this assumes a steady ride.")
+    if intensity not in FUEL_CARBS_LONG:
+        raise ValueError("intensity must be easy, steady or hard")
+    own = overrides or {}
+
+    carbs_source = "estimate"
+    if duration_h < 1:
+        rate = 0
+    elif own.get("carbs_g_per_h"):
+        rate, carbs_source = int(own["carbs_g_per_h"]), "yours"
+    else:
+        table = FUEL_CARBS_MEDIUM if duration_h < 2.5 else FUEL_CARBS_LONG
+        rate = table[intensity]
+    total_g = round(rate * duration_h)
+    if rate > 60:
+        notes.append(
+            "Above 60 g of carbs an hour needs a glucose and fructose mix, and "
+            "practice in training for your gut to take it."
+        )
+
+    fluid, sodium = _fuel_ranges(temp_c)
+    if temp_c is None:
+        notes.append("No temperature, so fluid and sodium assume a mild day.")
+    sources = {}
+    for key, name in (("fluid_ml_per_h", "fluid"), ("sodium_mg_per_h", "sodium")):
+        sources[name] = "estimate"
+        if own.get(key):
+            value = [int(own[key])] * 2
+            fluid, sodium = (value, sodium) if name == "fluid" else (fluid, value)
+            sources[name] = "yours"
+            notes.append(f"Your own {name} figure is not adjusted for heat.")
+    notes.append("Drink to thirst; do not force down more than the fluid figure.")
+
+    usable = [f for f in foods or [] if f.get("carbs_g", 0) > 0]
+    schedule = _fuel_schedule(duration_h, total_g, usable or FUEL_DEFAULT_FOODS)
+    carry: dict[str, dict] = {}
+    for s in schedule:
+        item = carry.setdefault(
+            s["item"], {"name": s["item"], "count": 0, "carbs_g": 0}
+        )
+        item["count"] += 1
+        item["carbs_g"] += s["carbs_g"]
+    return {
+        "duration_h": duration_h,
+        "intensity": intensity,
+        "temp_c": temp_c,
+        "carbs": {"g_per_h": rate, "total_g": total_g, "source": carbs_source},
+        "fluid": {
+            "ml_per_h": fluid,
+            "total_ml": [round(v * duration_h) for v in fluid],
+            "source": sources["fluid"],
+        },
+        "sodium": {
+            "mg_per_h": sodium,
+            "total_mg": [round(v * duration_h) for v in sodium],
+            "source": sources["sodium"],
+        },
+        "schedule": [{"at_min": s["at_min"], "item": s["item"]} for s in schedule],
+        "carry": list(carry.values()),
+        "carbs_planned_g": sum(c["carbs_g"] for c in carry.values()),
+        "notes": notes,
+    }
+
+
 # â”€â”€ Periodised plan toward a target event â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 #
 # Deterministic, generic advice (no LLM): blocks are laid out backwards from the

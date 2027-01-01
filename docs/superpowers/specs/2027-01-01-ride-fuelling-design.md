@@ -81,10 +81,11 @@ Each food is a name and grams of carbohydrate from the packet. Defaults: gel 25 
 energy bar 40 g, banana 25 g.
 
 Eating slots are every 20 minutes, starting at 0:20 and stopping at least 15 minutes
-before the end. At each slot, the target so far is hourly carbs times hours elapsed;
-if the shortfall is at least half the next food in the list, eat it and move to the
-following food. The output is the timed schedule plus the count of each item to
-carry. The count is taken from the schedule, so the two always agree.
+before the end. The whole ride's carbohydrate is spread evenly over those slots, so
+the food carried matches the total. At each slot, while the shortfall is at least half
+the next food in the list, eat it and move to the following food. The output is the
+timed schedule plus the count of each item to carry. The count is taken from the
+schedule, so the two always agree.
 
 ## Interface
 
