@@ -183,6 +183,13 @@ def _init_schema(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS target_events_user_date
             ON target_events(user_id, date);
+        CREATE TABLE IF NOT EXISTS session_suggestions (
+            user_id     TEXT NOT NULL,
+            date        TEXT NOT NULL,
+            suggestion  TEXT NOT NULL,
+            PRIMARY KEY (user_id, date)
+        );
+
         -- At most one A event per user, enforced by the database so two racing
         -- requests cannot both add one.
         CREATE UNIQUE INDEX IF NOT EXISTS target_events_one_a
@@ -678,3 +685,25 @@ def upsert_profile(user_id: str, updates: dict) -> dict:
     )
     get_db().commit()
     return get_profile(user_id)
+
+
+def save_session_suggestion(user_id: str, day: str, suggestion: dict) -> None:
+    """What the morning nudge suggested, to compare with what was ridden."""
+    get_db().execute(
+        "INSERT OR REPLACE INTO session_suggestions (user_id, date, suggestion) "
+        "VALUES (?, ?, ?)",
+        (user_id, day, json.dumps(suggestion)),
+    )
+    get_db().commit()
+
+
+def get_session_suggestion(user_id: str, day: str) -> dict | None:
+    row = (
+        get_db()
+        .execute(
+            "SELECT suggestion FROM session_suggestions WHERE user_id=? AND date=?",
+            (user_id, day),
+        )
+        .fetchone()
+    )
+    return json.loads(row["suggestion"]) if row else None

@@ -61,6 +61,7 @@ from db import (
     get_manual_activities,
     get_power_curve_cache,
     get_profile,
+    save_session_suggestion,
     get_push_subscriptions,
     get_registered_email,
     get_user_for_mcp_key,
@@ -1424,14 +1425,14 @@ def _is_allowed_push_endpoint(endpoint: str) -> bool:
     return host in _PUSH_HOSTS or host.endswith(_PUSH_HOST_SUFFIXES)
 
 
-def send_push(subscription: dict, title: str, body: str) -> bool:
+def send_push(subscription: dict, title: str, body: str, **extra: Any) -> bool:
     if not _is_allowed_push_endpoint(str(subscription.get("endpoint", ""))):
         logger.warning("Refusing push to non-allow-listed endpoint")
         return False
     try:
         webpush(
             subscription_info=subscription,
-            data=json.dumps({"title": title, "body": body}),
+            data=json.dumps({"title": title, "body": body, **extra}),
             vapid_private_key=VAPID_PRIVATE_KEY,
             vapid_claims=VAPID_CLAIMS,
         )
@@ -2489,6 +2490,84 @@ def _format_weekly_digest(summary: dict[str, Any]) -> tuple[str, str]:
     return title, " ".join(parts)
 
 
+SESSION_NUDGE_HOUR = "08:00"
+
+
+def _week_longest_ride_h(uid: str, today: date) -> float:
+    import garmin_core as gm
+
+    monday = today - timedelta(days=today.weekday())
+    with GarminSession(uid) as g:
+        acts = gm._dedup(
+            g.get_activities_by_date(monday.isoformat(), today.isoformat())
+        )
+    return max(
+        (a.get("duration") or 0 for a in acts if _is_cycling_activity(a)), default=0
+    ) / 3600
+
+
+async def _todays_session(uid: str, profile: dict) -> dict | None:
+    """Today's suggested session, or None when there is not enough to go on (no
+    upcoming A event, no location, no current plan week)."""
+    import garmin_core as gm
+
+    lat, lon = profile.get("latitude"), profile.get("longitude")
+    if lat is None or lon is None:
+        return None
+    today = user_today(uid)
+    events = await run_in_threadpool(_effective_events, uid)
+    if not _plan_needs_garmin(events, today):
+        return None
+
+    def plan_work():
+        with GarminSession(uid) as g:
+            return _compute_training_plan(g, today, events)
+
+    plan = await run_in_threadpool(plan_work)
+    progress = plan.get("progress") or {}
+    week = progress.get("current_week")
+    if plan.get("status") != "ok" or not week or not plan.get("weeks"):
+        return None
+
+    weather = await run_in_threadpool(gm.get_weather, lat, lon, 1, 1, "road")
+    forecast = weather.get("forecast") or [{}]
+    garmin, _activities, wellness = await _fetch_garmin_data(uid)
+    if garmin and garmin.get("body_battery"):
+        wellness["body_battery_charged"] = _body_battery_for_readiness(
+            garmin["body_battery"]
+        )
+    readiness = _compute_readiness(wellness or {})
+
+    return gm.suggest_session(
+        target_hours=week["target_hours"],
+        target_load=week["target_load"],
+        load_remaining=week["load_remaining"],
+        days_left=week["days_left"],
+        weekday=today.weekday(),
+        long_ride_hours=plan["weeks"][0]["long_ride_hours"],
+        longest_ride_h=await run_in_threadpool(_week_longest_ride_h, uid, today),
+        readiness=readiness["score"] if readiness else None,
+        tsb=progress.get("form_tsb"),
+        adjust=bool(progress.get("adjust")),
+        window=forecast[0].get("best_window"),
+    )
+
+
+async def _session_nudge(uid: str, profile: dict) -> tuple[str, str] | None:
+    """The morning message, or None to fall back to the calorie one."""
+    import garmin_core as gm
+
+    try:
+        session = await _todays_session(uid, profile)
+        if session is None:
+            return None
+        save_session_suggestion(uid, today_str(uid), session)
+        return gm.session_message(session)
+    except Exception as e:
+        logger.warning("session nudge failed for uid=%s: %s", uid, e)
+        return None
+
+
 @app.post("/internal/nudge")
 async def nudge(request: Request):
     secret = request.headers.get("X-Internal-Secret", "")
@@ -2504,11 +2583,17 @@ async def nudge(request: Request):
         if _current_hour_label(profile.get("timezone")) not in nudge_times:
             continue
 
+        extra: dict[str, Any] = {}
         if _is_weekly_digest_time(profile.get("timezone"), nudge_times):
             summary = await run_in_threadpool(_compute_weekly_summary, uid)
             if summary is None:
                 continue
             title, body = _format_weekly_digest(summary)
+        elif _current_hour_label(profile.get("timezone")) == SESSION_NUDGE_HOUR and (
+            session := await _session_nudge(uid, profile)
+        ):
+            title, body = session
+            extra = {"url": "/?tab=ride"}
         else:
             bal = await _compute_balance(uid)
             kcal_in = round(bal["kcal_in"])
@@ -2519,7 +2604,10 @@ async def nudge(request: Request):
 
         for sub in get_push_subscriptions(uid):
             if send_push(
-                {"endpoint": sub["endpoint"], "keys": sub["keys"]}, title, body
+                {"endpoint": sub["endpoint"], "keys": sub["keys"]},
+                title,
+                body,
+                **extra,
             ):
                 pushed_total += 1
 

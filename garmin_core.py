@@ -1463,6 +1463,89 @@ def courses_from(g, limit: int = 20) -> list[dict[str, Any]]:
     ]
 
 
+# Today's session, picked from the weekly plan (#53). Rules, not coaching.
+SESSION_MAX_H = 2.0  # anything but the long ride
+SESSION_MAX_WEEK_SHARE = 0.3
+SESSION_MIN_H = 0.5
+SESSION_SHORTEN = 0.6
+SESSION_LONG_DONE_SHARE = 0.8  # a ride this close to the long target counts
+SESSION_REST_BELOW = 40  # readiness score: "Fatigued"
+SESSION_TIRED_BELOW = 60
+SESSION_FRESH_FROM = 80
+
+
+def suggest_session(
+    *,
+    target_hours: float,
+    target_load: float,
+    load_remaining: float,
+    days_left: int,  # days after today in this week
+    weekday: int,  # Monday is 0
+    long_ride_hours: float,
+    longest_ride_h: float,  # longest ride so far this week
+    readiness: int | None,
+    tsb: float | None,
+    adjust: bool,
+    window: dict | None,  # today's best ride window
+) -> dict[str, Any]:
+    """What to do today. Deterministic. Missed load is never crammed in: one day
+    gets at most the long ride, or a short session."""
+    pending = longest_ride_h < SESSION_LONG_DONE_SHARE * long_ride_hours
+    base = {"load_left": round(load_remaining), "long_ride_pending": pending}
+
+    def rest(reason: str) -> dict[str, Any]:
+        return {**base, "action": "rest", "reason": reason}
+
+    if readiness is not None and readiness < SESSION_REST_BELOW:
+        return rest("readiness is very low")
+    if load_remaining <= 0 or target_hours <= 0 or target_load <= 0:
+        return rest("this week's load is done")
+
+    tired = (
+        adjust
+        or (readiness is not None and readiness < SESSION_TIRED_BELOW)
+        or (tsb is not None and tsb < PLAN_TSB_BACK_OFF)
+    )
+    if pending and weekday >= 5 and not tired:
+        kind, hours = "long", long_ride_hours
+    else:
+        remaining_h = load_remaining / (target_load / target_hours)
+        ride_days = max(1, round((days_left + 1) * 0.6))  # not every day is a ride
+        if pending:  # keep the long ride's hours for the long ride
+            remaining_h = max(0.0, remaining_h - long_ride_hours)
+            ride_days = max(1, ride_days - 1)
+        cap = min(SESSION_MAX_H, target_hours * SESSION_MAX_WEEK_SHARE)
+        hours = min(remaining_h / ride_days, cap)
+        fresh = readiness is not None and readiness >= SESSION_FRESH_FROM
+        kind = "steady" if fresh and not tired else "easy"
+        if tired:
+            hours *= SESSION_SHORTEN
+    minutes = int(max(hours, SESSION_MIN_H) * 60 / 15 + 0.5) * 15
+    outdoors = bool(window) and window["hours"] * 60 >= minutes
+    return {
+        **base,
+        "action": "ride",
+        "kind": kind,
+        "minutes": minutes,
+        "indoor": not outdoors,
+        "start": window["start"] if outdoors else None,
+        "end": window["end"] if outdoors else None,
+    }
+
+
+def session_message(s: dict[str, Any]) -> tuple[str, str]:
+    """(title, body) of the morning notification."""
+    if s["action"] == "rest":
+        body = f"Today: rest, {s['reason']}."
+    else:
+        where = "indoors" if s["indoor"] else f"outdoors {s['start']}-{s['end']}"
+        body = f"Today: {s['minutes']} min {s['kind']}, {where}."
+    if s["load_left"] > 0:
+        body += f" {s['load_left']} load left this week"
+        body += ", long ride still to do." if s["long_ride_pending"] else "."
+    return "Fuel · today", body
+
+
 # Per-ride fuelling: what to eat and drink on the bike. Generic starting points to
 # be tuned in training, not measurements of the rider.
 FUEL_DEFAULT_FOODS = [
