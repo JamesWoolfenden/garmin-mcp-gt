@@ -900,6 +900,11 @@ function WeatherDetailModal({ day, onClose }) {
             No good window to ride today.
           </p>
         ) : null}
+        {(day.ride_windows || []).filter(w => w.sun_advice?.length).map(w => (
+          <p key={w.start} style={{fontSize:"12px",color:"var(--text)",marginBottom:"10px"}}>
+            {`${formatWindow(w)} · UV ${Math.round(w.max_uv)}: ${w.sun_advice.join(" ")}`}
+          </p>
+        ))}
         {day.hourly?.length ? (
           <div>
             {day.hourly.map(h => {

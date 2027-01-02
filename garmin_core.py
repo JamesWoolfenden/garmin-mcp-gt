@@ -294,6 +294,33 @@ def _rate_hour(h: dict[str, Any], ride_type: str = "road") -> str:
     return "good"
 
 
+# Sun advice follows UV, not temperature: a cool spring day can burn.
+UV_PROTECT = 3
+UV_VERY_HIGH = 8
+
+
+def _sun_advice(window: dict[str, Any], others: list[dict[str, Any]]) -> list[str]:
+    """Sun protection for one ride window. `others` are the day's other windows."""
+    uv = window["max_uv"]
+    if uv is None or uv < UV_PROTECT:
+        return []
+    advice = ["Use SPF 50 and wear arm covers."]
+    if window["hours"] > 2:
+        advice.append("Carry sunscreen and reapply about every 2 hours.")
+    if uv >= UV_VERY_HIGH:
+        advice.append("Very high UV: skin burns quickly, so cover up and seek shade.")
+        lower = [
+            w for w in others if w["max_uv"] is not None and w["max_uv"] < UV_VERY_HIGH
+        ]
+        if lower:
+            best = min(lower, key=lambda w: w["max_uv"])
+            advice.append(
+                f"The {best['start']}-{best['end']} window has lower UV if you can "
+                "ride then instead."
+            )
+    return advice
+
+
 def _window_score(w: dict[str, Any]) -> float:
     return w["good_hours"] + 0.4 * (w["hours"] - w["good_hours"])
 
@@ -317,6 +344,7 @@ def ride_windows(
     windows = []
     for run in runs:
         last = int(run[-1]["time"][:2]) + 1
+        uvs = [h["uv_index"] for h in run if h.get("uv_index") is not None]
         windows.append(
             {
                 "start": run[0]["time"],
@@ -325,6 +353,7 @@ def ride_windows(
                 "good_hours": sum(1 for h in run if h["ride_rating"] == "good"),
                 "avg_temp_c": round(sum(h["temp_c"] for h in run) / len(run), 1),
                 "max_wind_mph": max(h["wind_mph"] for h in run),
+                "max_uv": round(max(uvs), 1) if uvs else None,  # None: unknown
                 "max_precip_chance_pct": max(
                     h["precipitation_chance_pct"] for h in run
                 ),
@@ -335,6 +364,7 @@ def ride_windows(
         )
     for w in windows:
         w["score"] = round(_window_score(w), 1)
+        w["sun_advice"] = _sun_advice(w, [o for o in windows if o is not w])
     windows.sort(key=lambda w: (-w["score"], w["total_precip_mm"], w["max_wind_mph"]))
     return windows[:limit]
 
@@ -408,6 +438,7 @@ def get_weather(
                     "precipitation",
                     "wind_gusts_10m",
                     "is_day",
+                    "uv_index",
                 ]
             ),
             "wind_speed_unit": "mph",
@@ -440,6 +471,7 @@ def get_weather(
                 # Optional series: absent in older/partial responses.
                 "precipitation_mm": _at(hourly, "precipitation", i),
                 "gust_mph": _at(hourly, "wind_gusts_10m", i),
+                "uv_index": _at(hourly, "uv_index", i),
                 "is_day": None
                 if _at(hourly, "is_day", i) is None
                 else bool(hourly["is_day"][i]),

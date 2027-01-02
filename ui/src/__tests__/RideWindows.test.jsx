@@ -178,3 +178,30 @@ describe("CollapsibleSection", () => {
     expect(screen.queryByText("body")).toBeNull();
   });
 });
+
+describe("sun advice", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    getProgression.mockResolvedValue({ vo2max: [], weight_trend: [] });
+  });
+
+  async function openDay(window_) {
+    const base = forecast();
+    base.days[0] = { ...base.days[0], ride_windows: [window_], best_window: window_ };
+    getCyclingForecast.mockResolvedValue(base);
+    const user = userEvent.setup();
+    render(<CyclingProgress />);
+    await user.click(await screen.findByRole("button", { name: /Best time.*14:00|14:00/ }));
+    return screen.findByRole("heading", { level: 2 });
+  }
+
+  it("shows the sun advice for the window in the day view", async () => {
+    await openDay({ ...WINDOW, max_uv: 5.4, sun_advice: ["Use SPF 50 and wear arm covers."] });
+    expect(screen.getByText("14:00–17:00 · UV 5: Use SPF 50 and wear arm covers.")).toBeInTheDocument();
+  });
+
+  it("shows nothing when there is none", async () => {
+    await openDay({ ...WINDOW, max_uv: null, sun_advice: [] });
+    expect(screen.queryByText(/UV/)).not.toBeInTheDocument();
+  });
+});
