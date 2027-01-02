@@ -109,10 +109,15 @@ Then add to `~/.claude/settings.json` (Claude Code) or your Claude Desktop confi
 The app also serves MCP over streamable HTTP, so a client can reach your Garmin data without installing anything. The endpoint is `/api/mcp` on your app's URL (the backend mounts it at `/mcp`). Tools run against the Garmin tokens you uploaded to the app.
 
 1. In the app, press **Generate MCP key** (it is shown once; **Replace key** invalidates the old one).
-2. Send the key with every request as the `X-MCP-Key` header. Requests without a valid key get `401`.
+2. Send the key with every request as the `X-MCP-Key` header, or as `X-API-Key` for clients that only allow standard header names. Requests without a valid key get `401`.
 3. The same `ALLOWED_EMAILS` allow-list applies, so removing a user also cuts off their key.
 
-The hosted endpoint serves `get_today_stats`, `get_sedentary_analysis`, `get_power_curve` and `get_training_plan` (see the table below for what they return).
+The hosted endpoint serves `get_today_stats`, `get_sedentary_analysis`, `get_power_curve` and `get_training_plan` (see the table below for what they return), plus two hosted-only tools for your saved events:
+
+- `list_events`: your target events, with the profile goal used when no A event is stored.
+- `add_event`: saves an event (`name`, `date`, `priority` A/B/C, optional `duration_days`, `distance_km`, `climbing_m`) under the same rules as `POST /api/events`, and refuses a repeat of the same name and date. There is no edit or delete over MCP: use the app.
+
+So the key can add events as well as read your data. Replace it if it leaks.
 
 ### Available tools
 
