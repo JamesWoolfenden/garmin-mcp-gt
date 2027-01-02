@@ -149,7 +149,7 @@ Nudges arrive at your `nudge_times`.
 | `get_vo2max` | VO2max and lactate threshold history |
 | `get_weight` | Weigh-in history: weight, body fat %, muscle mass |
 | `get_weight_trend` | Weekly rolling weight averages to track fat loss without hydration noise |
-| `get_weather` | Current conditions and cycling forecast via OpenMeteo (free, no API key) — includes a rideable flag and rule-based clothing/kit advice per day. Each ride window also carries `max_uv` (null when unknown) and `sun_advice` from UV 3 upwards, whatever the temperature; the hosted app shows it in the day view |
+| `get_weather` | Current conditions and cycling forecast via OpenMeteo (free, no API key) — includes a rideable flag and rule-based clothing/kit advice per day. Each ride window also carries `max_uv` (null when unknown) and `sun_advice` from UV 3 upwards, whatever the temperature; the hosted app shows it, with the kit advice, in the day view |
 | `get_activity_weather` | Weather recorded by Garmin during a specific past activity |
 | `get_courses` | Saved courses from Garmin Connect with distance and elevation |
 

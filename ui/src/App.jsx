@@ -902,6 +902,11 @@ function WeatherDetailModal({ day, onClose }) {
             No good window to ride today.
           </p>
         ) : null}
+        {day.clothing_advice?.length > 0 && (
+          <p style={{fontSize:"12px",color:"var(--muted)",marginBottom:"10px"}}>
+            {`Kit: ${day.clothing_advice.join(" ")}`}
+          </p>
+        )}
         {(day.ride_windows || []).filter(w => w.sun_advice?.length).map(w => (
           <p key={w.start} style={{fontSize:"12px",color:"var(--text)",marginBottom:"10px"}}>
             {`${formatWindow(w)} · UV ${Math.round(w.max_uv)}: ${w.sun_advice.join(" ")}`}

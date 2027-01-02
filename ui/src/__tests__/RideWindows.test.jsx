@@ -207,3 +207,30 @@ describe("sun advice", () => {
     expect(screen.queryByText(/UV/)).not.toBeInTheDocument();
   });
 });
+
+describe("kit advice", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    getProgression.mockResolvedValue({ vo2max: [], weight_trend: [] });
+  });
+
+  async function openFirstDay(extra) {
+    const base = forecast();
+    base.days[0] = { ...base.days[0], ...extra };
+    getCyclingForecast.mockResolvedValue(base);
+    const user = userEvent.setup();
+    render(<CyclingProgress />);
+    await user.click(await screen.findByRole("button", { name: /14:00/ }));
+    await screen.findByRole("heading", { level: 2 });
+  }
+
+  it("shows the day's kit advice in the day view", async () => {
+    await openFirstDay({ clothing_advice: ["Cool, arm warmers.", "Windy, pack a gilet."] });
+    expect(screen.getByText("Kit: Cool, arm warmers. Windy, pack a gilet.")).toBeInTheDocument();
+  });
+
+  it("shows no kit line without advice", async () => {
+    await openFirstDay({ clothing_advice: [] });
+    expect(screen.queryByText(/Kit:/)).not.toBeInTheDocument();
+  });
+});
