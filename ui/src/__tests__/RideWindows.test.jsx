@@ -113,6 +113,15 @@ describe("RidePrefs / BestTimes", () => {
     expect(onPick).toHaveBeenCalledWith("2026-10-29");
   });
 
+  it("lists the windows in date order, not by score", () => {
+    const at = (date, start) => ({ ...WINDOW, date, start, end: "18:00" });
+    const ranked = [at("2026-10-31", "09:00"), at("2026-10-29", "14:00"), at("2026-10-29", "08:00")];
+    render(<BestTimes windows={ranked} />);
+    const rows = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(rows.map((t) => t.match(/\d\d:00/)[0])).toEqual(["08:00", "14:00", "09:00"]);
+    expect(ranked[0].date).toBe("2026-10-31"); // the ranked list itself is left alone
+  });
+
   it("renders nothing without windows", () => {
     const { container } = render(<BestTimes windows={[]} />);
     expect(container).toBeEmptyDOMElement();

@@ -999,9 +999,11 @@ export function RidePrefs({ rideType, minHours, onChange }) {
 
 export function BestTimes({ windows, onPick }) {
   if (!windows?.length) return null;
+  // The backend ranks them by score; they read better as a diary.
+  const byDate = [...windows].sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`));
   return (
     <div style={{marginBottom:"12px"}}>
-      {windows.map(w => (
+      {byDate.map(w => (
         <button key={`${w.date}${w.start}`} type="button" onClick={() => onPick?.(w.date)}
           className="link-btn"
           style={{display:"flex",gap:"10px",width:"100%",textAlign:"left",padding:"6px 0",
