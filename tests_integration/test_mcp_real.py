@@ -7,8 +7,10 @@ Run it on its own: `python -m pytest tests_integration`.
 
 import asyncio
 import hashlib
+import json
 import os
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -139,6 +141,66 @@ def test_backend_training_plan_tool_runs_for_the_calling_user(web, monkeypatch):
     r = c.post("/mcp/", headers=h, json=_call("get_training_plan"))
     assert r.status_code == 200 and '"isError":true' not in r.text, r.text
     assert "no_event" in r.text and "assumptions" in r.text
+
+
+def _tool_result(r):
+    """The tool's dict out of a (possibly SSE-framed) JSON-RPC reply."""
+    assert r.status_code == 200, r.text
+    data = [ln[5:] for ln in r.text.splitlines() if ln.startswith("data:")]
+    result = json.loads(data[-1] if data else r.text)["result"]
+    assert not result.get("isError"), result
+    return json.loads(result["content"][0]["text"])
+
+
+def test_backend_accepts_the_key_as_x_api_key(web):
+    main, c = web
+    _user(main, "u-xapi", "xapi@example.com", "key-xapi")
+    good = {**HEADERS, "X-API-Key": "key-xapi"}
+    assert c.post("/mcp/", headers=good, json=INIT).status_code == 200
+    _tool_result(c.post("/mcp/", headers=good, json=_call("list_events")))
+    bad = {**HEADERS, "X-API-Key": "nope"}
+    assert c.post("/mcp/", headers=bad, json=INIT).status_code == 401
+    # X-MCP-Key wins: a bad one is not rescued by a good X-API-Key
+    both = {**good, "X-MCP-Key": "nope"}
+    assert c.post("/mcp/", headers=both, json=INIT).status_code == 401
+
+
+def test_backend_events_tools_add_and_list_per_user(web, monkeypatch):
+    main, c = web
+    monkeypatch.setattr(main, "user_today", lambda uid: date(2027, 1, 2))
+    h = _user(main, "u-ev", "ev@example.com", "key-ev")
+    other = _user(main, "u-ev2", "ev2@example.com", "key-ev2")
+
+    def add(**kw):
+        args = {"name": "Tour", "date": "2027-05-02", "priority": "A", **kw}
+        return _tool_result(c.post("/mcp/", headers=h, json=_call("add_event", args)))
+
+    def listed(headers):
+        r = c.post("/mcp/", headers=headers, json=_call("list_events"))
+        return _tool_result(r)["events"]
+
+    ev = add(duration_days=14, distance_km=1400, climbing_m=13750)
+    assert ev["id"] and "user_id" not in ev
+    assert (ev["duration_days"], ev["distance_km"], ev["climbing_m"]) == (14, 1400, 13750)
+
+    assert "already saved" in add(name="tour")["error"]
+    assert "already an A event" in add(name="Second A")["error"]
+    assert "today or later" in add(name="Past", date="2027-01-01", priority="B")["error"]
+    assert "priority" in add(name="Bad", priority="Z")["error"]
+    assert "date" in add(name="Bad", date="2027-02-30", priority="B")["error"]
+
+    assert [e["name"] for e in listed(h)] == ["Tour"]
+    assert listed(other) == []
+
+
+def test_backend_events_tools_do_not_offer_delete(web):
+    main, c = web
+    h = _user(main, "u-tools", "tools@example.com", "key-tools")
+    r = c.post(
+        "/mcp/", headers=h, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+    )
+    assert "list_events" in r.text and "add_event" in r.text
+    assert '"name":"delete' not in r.text.replace(" ", "")
 
 
 def test_backend_serves_exactly_mcp_without_redirect(web):

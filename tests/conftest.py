@@ -30,6 +30,7 @@ _exc_mock = MagicMock()
 _exc_mock.ToolError = type("ToolError", (Exception,), {})
 sys.modules.setdefault("mcp.server.mcpserver.exceptions", _exc_mock)
 sys.modules.setdefault("mcp.server.transport_security", MagicMock())
+sys.modules.setdefault("mcp.types", MagicMock())
 
 # Use in-memory SQLite for tests
 os.environ["DB_PATH"] = ":memory:"

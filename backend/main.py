@@ -32,7 +32,7 @@ from firebase_admin import auth as firebase_auth
 from fastapi import FastAPI, HTTPException, Query, Request, Depends
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 import anthropic
 from pywebpush import webpush, WebPushException
 import logging
@@ -2532,12 +2532,18 @@ async def nudge(request: Request):
 
 
 def _mcp_uid(headers) -> str | None:
-    """Resolve an X-MCP-Key to the uid it belongs to, or None.
+    """Resolve an X-MCP-Key (or X-API-Key) to the uid it belongs to, or None.
+
+    X-API-Key is the same key under a standard header name, for clients that
+    only allow well-known ones (Claude custom connectors). X-MCP-Key wins when
+    both are sent.
 
     The owner must still be a registered user and still pass the
     ALLOWED_EMAILS gate, so removing a user or their email cuts off /mcp too.
     """
-    key = (headers.get("X-MCP-Key") or "").strip() if headers else ""
+    headers = headers or {}
+    key = (headers.get("X-MCP-Key") or "").strip()
+    key = key or (headers.get("X-API-Key") or "").strip()
     if not key:
         return None
     uid = get_user_for_mcp_key(hashlib.sha256(key.encode()).hexdigest())
@@ -2553,6 +2559,7 @@ try:
     from mcp.server.mcpserver import Context, MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.server.transport_security import TransportSecuritySettings
+    from mcp.types import ToolAnnotations
     from starlette.datastructures import Headers
     from starlette.responses import JSONResponse
     from garmin_core import _analyse_heart_rates
@@ -2565,7 +2572,7 @@ try:
         # back to a blank user. ToolError so the message reaches the client.
         uid = _mcp_uid(ctx.headers)
         if uid is None:
-            raise ToolError("Invalid or missing X-MCP-Key")
+            raise ToolError("Invalid or missing X-MCP-Key or X-API-Key")
         return uid
 
     class _McpKeyGate:
@@ -2581,7 +2588,7 @@ try:
         async def __call__(self, scope, receive, send):
             if scope["type"] == "http" and _mcp_uid(Headers(scope=scope)) is None:
                 await JSONResponse(
-                    {"error": "Invalid or missing X-MCP-Key"}, status_code=401
+                    {"error": "Invalid or missing X-MCP-Key or X-API-Key"}, status_code=401
                 )(scope, receive, send)
                 return
             await self.inner(scope, receive, send)
@@ -2663,9 +2670,64 @@ try:
             logger.warning(f"MCP training plan failed: {e}", exc_info=True)
             return {"error": "Garmin data unavailable"}
 
+    # Named mcp_* so they don't rebind the /events route functions they call.
+    @mcp.tool(name="list_events", annotations=ToolAnnotations(readOnlyHint=True))
+    def mcp_list_events(ctx: Context) -> dict:
+        """List the user's saved target events. Priority A is the one main event the
+        training plan is built toward; B and C are lesser events. For a multi-day
+        event, date is its start. profile_goal_fallback is the profile goal used as
+        the A event when none is stored."""
+        return list_events(uid=_mcp_user(ctx))
+
+    @mcp.tool(
+        name="add_event",
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=False
+        ),
+    )
+    def mcp_add_event(
+        ctx: Context,
+        name: str,
+        date: str,
+        priority: str,
+        duration_days: int = 1,
+        distance_km: float | None = None,
+        climbing_m: float | None = None,
+    ) -> dict:
+        """Save a target event. date is YYYY-MM-DD, today or later (the start date of
+        a multi-day event). priority is A, B or C: only one A event is allowed and
+        the training plan is built toward it. For a tour, set duration_days (1-60)
+        and, if known, the total distance_km and climbing_m. At most 10 events.
+        Events can't be edited or deleted here, only in the app."""
+        uid = _mcp_user(ctx)
+        try:
+            body = EventCreate(
+                name=name,
+                date=date,
+                priority=priority,
+                duration_days=duration_days,
+                distance_km=distance_km,
+                climbing_m=climbing_m,
+            )
+        except ValidationError as e:
+            return {
+                "error": "; ".join(
+                    f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()
+                )
+            }
+        # A model may retry a call whose reply it lost; there is no delete here to
+        # undo a duplicate.
+        for ev in list_target_events(uid):
+            if ev["date"] == body.date and ev["name"].lower() == body.name.lower():
+                return {"error": "That event is already saved", "event": ev}
+        try:
+            return create_event(body, uid=uid)
+        except HTTPException as e:
+            return {"error": e.detail}
+
     # mcp 2.x defaults to a localhost-only Host allowlist (DNS-rebinding guard
     # for unauthenticated local servers); this one is public and authenticated
-    # per request by X-MCP-Key, so the allowlist would 421 every real request.
+    # per request by key (see _mcp_uid), so the allowlist would 421 every real request.
     _mcp_app = mcp.streamable_http_app(
         streamable_http_path="/",
         stateless_http=True,
