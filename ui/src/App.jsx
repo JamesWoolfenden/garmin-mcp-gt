@@ -8,6 +8,8 @@ import { RIDE_TYPES, RIDE_LENGTHS, RATING_COLOR, formatWindow, inWindow, loadRid
 import { POWER_DURATIONS, POWER_INDOOR, POWER_PERIODS, MAX_POWER_CALLS, POWER_RETRY_MS, MAX_POWER_429_RETRIES, loadPowerPrefs, savePowerPrefs, barPercent, formatChange, limitNote } from "./lib/power";
 import { TrainingPlan } from "./TrainingPlan";
 import { Fuelling } from "./Fuelling";
+import { useFuelCheckins, PendingCheckins, CheckinAnswer } from "./FuelCheckins";
+import { tabFromUrl } from "./lib/deeplink";
 import { useAuth } from "./hooks/useAuth";
 import { signInWithGoogle, signInWithEmail, registerWithEmail, signOutUser, sendVerificationEmail, refreshEmailVerified } from "./firebase";
 import "./App.css";
@@ -1262,6 +1264,7 @@ export function CyclingProgress() {
   const [loading, setLoading] = useState(true);
   const [selectedDay, setSelectedDay] = useState(null);
   const [prefs, setPrefs] = useState(loadRidePrefs);
+  const fuelCheckins = useFuelCheckins();
 
   const changePrefs = (next) => {
     setPrefs(next);
@@ -1309,6 +1312,8 @@ export function CyclingProgress() {
 
   return (
     <div style={{padding:"16px 20px",display:"flex",flexDirection:"column",gap:"24px"}}>
+      <PendingCheckins checkins={fuelCheckins.checkins} onAnswer={fuelCheckins.answer} failed={fuelCheckins.failed} />
+
       <CollapsibleSection id="best" title="Best times to ride this week">
         <RidePrefs rideType={prefs.rideType} minHours={prefs.minHours} onChange={changePrefs} />
         {forecastError === "location_not_set" ? (
@@ -1377,7 +1382,15 @@ export function CyclingProgress() {
       <CollapsibleSection id="recent" title="Recent rides">
         {recentRides.length ? (
           <div>
-            {recentRides.map(r => <RideRow key={r.activity_id} ride={r} />)}
+            {recentRides.map(r => {
+              const checkin = fuelCheckins.checkins.find(c => c.activity_id === String(r.activity_id));
+              return (
+                <React.Fragment key={r.activity_id}>
+                  <RideRow ride={r} />
+                  {checkin && <CheckinAnswer checkin={checkin} onAnswer={fuelCheckins.answer} />}
+                </React.Fragment>
+              );
+            })}
           </div>
         ) : (
           <p style={{fontSize:"13px",color:"var(--muted)"}}>No recent rides found.</p>
@@ -1405,7 +1418,15 @@ export default function App() {
   // Password accounts start unverified; the API refuses them (403), so don't call it.
   // `=== false` so Google users and a user object without the field are unaffected.
   const needsVerify = !!user && (user.emailVerified === false || serverUnverified);
-  const [tab, setTab] = useState("food"); // food | chat
+  // food | ride | chat; a notification link can pick one
+  const [tab, setTab] = useState(() => tabFromUrl(window.location.search));
+  useEffect(() => {
+    const sw = navigator.serviceWorker;
+    if (!sw?.addEventListener) return undefined;
+    const onMessage = (e) => { if (e.data?.type === "open") setTab(tabFromUrl(e.data.url)); };
+    sw.addEventListener("message", onMessage);
+    return () => sw.removeEventListener("message", onMessage);
+  }, []);
   const [viewDate, setViewDate] = useState(todayISO());
   const [input, setInput] = useState("");
   const [entries, setEntries] = useState([]);

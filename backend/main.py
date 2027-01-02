@@ -61,6 +61,11 @@ from db import (
     get_manual_activities,
     get_power_curve_cache,
     get_profile,
+    add_fuel_checkin,
+    answer_fuel_checkin_by_token,
+    get_or_start_checkin_since,
+    list_fuel_checkins,
+    set_fuel_checkin_answer,
     save_session_suggestion,
     get_push_subscriptions,
     get_registered_email,
@@ -2568,6 +2573,178 @@ async def _session_nudge(uid: str, profile: dict) -> tuple[str, str] | None:
         return None
 
 
+# -- Post-ride fuelling check-in ----------------------------------------------
+
+FUEL_CHECKIN_MIN_MINUTES = 90  # raise to ask about fewer rides
+FUEL_CHECKIN_LOOKBACK_H = 48  # covers a ride that ends after the last nudge
+FUEL_CHECKIN_TOKEN_H = 48
+FUEL_CHECKIN_ACTIONS = [
+    {"action": "all", "title": "All"},
+    {"action": "half", "title": "About half"},
+    {"action": "barely", "title": "Barely"},
+]
+FuelAnswer = Literal["all", "half", "barely"]
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_start(activity: dict) -> datetime | None:
+    try:
+        start = datetime.fromisoformat(activity.get("startTimeGMT") or "")
+    except (TypeError, ValueError):
+        return None
+    return start.replace(tzinfo=timezone.utc)
+
+
+def _find_checkins(uid: str) -> list[dict]:
+    """Long rides not yet asked about, each recorded as asked (answer unknown)."""
+    import garmin_core as gm
+
+    now = _utcnow()
+    since = datetime.fromisoformat(get_or_start_checkin_since(uid, now.isoformat()))
+    oldest = max(since, now - timedelta(hours=FUEL_CHECKIN_LOOKBACK_H))
+    with GarminSession(uid) as g:
+        rides = gm._dedup(g.get_activities(0, 20))
+        ftp = gm.garmin_ftp_from(g)
+
+    asked = [
+        (
+            datetime.fromisoformat(c["start_utc"]),
+            timedelta(minutes=c["duration_min"]),
+        )
+        for c in list_fuel_checkins(uid)
+    ]
+    found = []
+    for a in rides:
+        start = _utc_start(a)
+        seconds = a.get("duration") or 0
+        if (
+            start is None
+            or start < oldest
+            or seconds < FUEL_CHECKIN_MIN_MINUTES * 60
+            or not _is_cycling_activity(a)
+            or a.get("activityId") is None
+        ):
+            continue
+        length = timedelta(seconds=seconds)
+        # a second recording of a ride already asked about has another id
+        if any(start < s + d and s < start + length for s, d in asked):
+            continue
+        target = _fuelling_for(
+            uid,
+            min(seconds / 3600, 24),
+            None,
+            None,
+            avg_power=a.get("avgPower"),
+            ftp=ftp,
+        )["carbs"]["total_g"]
+        token = secrets.token_urlsafe(32)
+        row = {
+            "user_id": uid,
+            "activity_id": str(a["activityId"]),
+            "start_utc": start.isoformat(),
+            "duration_min": int(seconds // 60),
+            "target_g": target,
+            "token_hash": hashlib.sha256(token.encode()).hexdigest(),
+            "token_expires": (now + timedelta(hours=FUEL_CHECKIN_TOKEN_H)).isoformat(),
+        }
+        if add_fuel_checkin(row):
+            found.append({**row, "token": token})
+    return found
+
+
+async def _send_fuel_checkins(uid: str) -> int:
+    try:
+        checkins = await run_in_threadpool(_find_checkins, uid)
+    except Exception as e:  # nothing recorded, so the next nudge tries again
+        logger.warning("fuel check-in failed for uid=%s: %s", uid, e)
+        return 0
+    pushed = 0
+    try:
+        for c in checkins:
+            hours, minutes = divmod(c["duration_min"], 60)
+            aid = c["activity_id"]
+            body = (
+                f"{hours}h {minutes:02d} ride done. Target was about {c['target_g']} g "
+                "carbs. Did you eat: All / About half / Barely"
+            )
+            for sub in get_push_subscriptions(uid):
+                if send_push(
+                    {"endpoint": sub["endpoint"], "keys": sub["keys"]},
+                    "Fuel · how did the fuelling go?",
+                    body,
+                    url=f"/?tab=ride&checkin={aid}",
+                    tag=f"fuel-checkin-{aid}",  # must not replace the session nudge
+                    actions=FUEL_CHECKIN_ACTIONS,
+                    token=c["token"],
+                ):
+                    pushed += 1
+    except Exception as e:
+        logger.warning("fuel check-in push failed for uid=%s: %s", uid, e)
+    return pushed
+
+
+class FuelReply(BaseModel):
+    token: str = Field(min_length=1, max_length=100)
+    answer: FuelAnswer
+
+
+class FuelAnswerUpdate(BaseModel):
+    answer: FuelAnswer
+
+
+@app.post("/fuel-checkin/reply")
+def fuel_checkin_reply(body: FuelReply) -> dict:
+    """A notification button. No sign-in (a service worker has none): the
+    single-use, expiring token in the push is the authority, for one answer."""
+    token_hash = hashlib.sha256(body.token.encode()).hexdigest()
+    if not answer_fuel_checkin_by_token(token_hash, body.answer, _utcnow().isoformat()):
+        raise HTTPException(404, "This question has expired or was already answered")
+    return {"ok": True}
+
+
+@app.get("/fuel-checkins")
+def fuel_checkins(uid: str = Depends(current_user)) -> dict:
+    since = (_utcnow() - timedelta(days=60)).isoformat()
+    keys = ("activity_id", "start_utc", "duration_min", "target_g", "answer")
+    return {
+        "checkins": [{k: c[k] for k in keys} for c in list_fuel_checkins(uid, since)]
+    }
+
+
+@app.put("/fuel-checkins/{activity_id}")
+def change_fuel_checkin(
+    activity_id: str, body: FuelAnswerUpdate, uid: str = Depends(current_user)
+) -> dict:
+    if not set_fuel_checkin_answer(uid, activity_id, body.answer):
+        raise HTTPException(404, "No check-in for that ride")
+    return {"ok": True}
+
+
+async def _nudge_message(
+    uid: str, profile: dict, nudge_times: list[str]
+) -> tuple[str, str, dict] | None:
+    """(title, body, extra push fields) for this slot, or None to send nothing."""
+    if _is_weekly_digest_time(profile.get("timezone"), nudge_times):
+        summary = await run_in_threadpool(_compute_weekly_summary, uid)
+        if summary is None:
+            return None
+        return (*_format_weekly_digest(summary), {})
+    if _current_hour_label(profile.get("timezone")) == SESSION_NUDGE_HOUR:
+        session = await _session_nudge(uid, profile)
+        if session:
+            return (*session, {"url": "/?tab=ride"})
+    bal = await _compute_balance(uid)
+    kcal_in = round(bal["kcal_in"])
+    kcal_burned = round(bal["kcal_burned"])
+    net = kcal_in - kcal_burned
+    title = f"Fuel · {kcal_in} in · {kcal_burned} burned · {net} net"
+    body = bal["recommendation"] or f"{kcal_in} kcal consumed today."
+    return title, body, {}
+
+
 @app.post("/internal/nudge")
 async def nudge(request: Request):
     secret = request.headers.get("X-Internal-Secret", "")
@@ -2583,33 +2760,22 @@ async def nudge(request: Request):
         if _current_hour_label(profile.get("timezone")) not in nudge_times:
             continue
 
-        extra: dict[str, Any] = {}
-        if _is_weekly_digest_time(profile.get("timezone"), nudge_times):
-            summary = await run_in_threadpool(_compute_weekly_summary, uid)
-            if summary is None:
-                continue
-            title, body = _format_weekly_digest(summary)
-        elif _current_hour_label(profile.get("timezone")) == SESSION_NUDGE_HOUR and (
-            session := await _session_nudge(uid, profile)
-        ):
-            title, body = session
-            extra = {"url": "/?tab=ride"}
-        else:
-            bal = await _compute_balance(uid)
-            kcal_in = round(bal["kcal_in"])
-            kcal_burned = round(bal["kcal_burned"])
-            net = kcal_in - kcal_burned
-            title = f"Fuel · {kcal_in} in · {kcal_burned} burned · {net} net"
-            body = bal["recommendation"] or f"{kcal_in} kcal consumed today."
-
-        for sub in get_push_subscriptions(uid):
-            if send_push(
-                {"endpoint": sub["endpoint"], "keys": sub["keys"]},
-                title,
-                body,
-                **extra,
-            ):
-                pushed_total += 1
+        try:
+            message = await _nudge_message(uid, profile, nudge_times)
+            if message:
+                title, body, extra = message
+                for sub in get_push_subscriptions(uid):
+                    if send_push(
+                        {"endpoint": sub["endpoint"], "keys": sub["keys"]},
+                        title,
+                        body,
+                        **extra,
+                    ):
+                        pushed_total += 1
+        except Exception as e:
+            logger.warning("nudge failed for uid=%s: %s", uid, e, exc_info=True)
+        # after the session nudge, so it neither replaces nor delays it
+        pushed_total += await _send_fuel_checkins(uid)
 
     return {"pushed": pushed_total}
 

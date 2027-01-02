@@ -1,4 +1,4 @@
-const CACHE_VERSION = "fuel-v2";
+const CACHE_VERSION = "fuel-v3";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const ALL_CACHES = [STATIC_CACHE];
 
@@ -62,6 +62,9 @@ self.addEventListener("push", (e) => {
   let title = "Fuel";
   let body = "Check your nutrition and activity balance.";
   let url = "/";
+  let tag = "fuel-nudge";
+  let actions;
+  let token;
 
   if (e.data) {
     try {
@@ -69,6 +72,12 @@ self.addEventListener("push", (e) => {
       title = data.title || title;
       body = data.body || body;
       url = data.url || url;
+      tag = data.tag || tag;
+      token = data.token;
+      // Only if every button fits: two of three would offer a false choice.
+      if (data.actions && (self.Notification?.maxActions || 0) >= data.actions.length) {
+        actions = data.actions;
+      }
     } catch {
       body = e.data.text() || body;
     }
@@ -79,19 +88,35 @@ self.addEventListener("push", (e) => {
       body,
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
-      tag: "fuel-nudge",
-      data: { url },
+      tag,
+      actions,
+      data: { url, token },
     })
   );
 });
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  e.waitUntil(
+  const url = e.notification.data?.url || "/";
+  const token = e.notification.data?.token;
+  const open = () =>
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((cs) => {
       const existing = cs.find((c) => c.url.includes(self.location.origin));
-      if (existing) return existing.focus();
-      return clients.openWindow(e.notification.data?.url || "/");
-    })
-  );
+      if (!existing) return clients.openWindow(url);
+      existing.postMessage({ type: "open", url });
+      return existing.focus();
+    });
+
+  // A button answers the fuelling question without opening the app.
+  if (e.action && token) {
+    e.waitUntil(
+      fetch("/api/fuel-checkin/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, answer: e.action }),
+      }).then((res) => (res.ok ? undefined : open()), open)
+    );
+    return;
+  }
+  e.waitUntil(open());
 });

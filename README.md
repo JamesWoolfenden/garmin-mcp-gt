@@ -119,6 +119,13 @@ The hosted endpoint serves `get_today_stats`, `get_sedentary_analysis`, `get_pow
 
 So the key can add events as well as read your data. Replace it if it leaks.
 
+### Notifications (hosted app)
+
+Nudges arrive at your `nudge_times`.
+
+- **08:00** suggests today's session when there is an upcoming A event and a saved location: rest, the long ride (weekends) or a short easy or steady ride, capped so missed load is never crammed in, shortened when readiness or form is low, and indoors when no dry window is long enough. Otherwise you get the calorie message. Tapping it opens the Ride tab.
+- **After a ride of 90 minutes or more** one question asks how the fuelling went (All / About half / Barely), at most once per ride. Answer on the notification where all three buttons fit, or on the Ride tab.
+
 ### Available tools
 
 | Tool | Description |

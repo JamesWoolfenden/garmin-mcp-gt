@@ -15,6 +15,8 @@ vi.mock("../lib/api", () => ({
   latestTrainingPlan: vi.fn(() => new Promise(() => {})),
   onTrainingPlan: vi.fn(() => () => {}),
   getFuelling: vi.fn(() => new Promise(() => {})),
+  getFuelCheckins: vi.fn(() => Promise.resolve({ checkins: [] })),
+  setFuelCheckin: vi.fn(),
   getCyclingForecast: vi.fn(),
   getProgression: vi.fn(),
   getPowerCurve: vi.fn().mockResolvedValue({ current: {}, complete: true }),

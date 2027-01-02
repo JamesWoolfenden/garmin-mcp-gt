@@ -190,6 +190,23 @@ def _init_schema(conn: sqlite3.Connection) -> None:
             PRIMARY KEY (user_id, date)
         );
 
+        CREATE TABLE IF NOT EXISTS fuel_checkin_state (
+            user_id  TEXT PRIMARY KEY,
+            since    TEXT NOT NULL  -- rides before this are never asked about
+        );
+
+        CREATE TABLE IF NOT EXISTS fuel_checkins (
+            user_id        TEXT NOT NULL,
+            activity_id    TEXT NOT NULL,
+            start_utc      TEXT NOT NULL,
+            duration_min   INTEGER NOT NULL,
+            target_g       INTEGER NOT NULL,
+            answer         TEXT,  -- NULL: unknown
+            token_hash     TEXT,
+            token_expires  TEXT,
+            PRIMARY KEY (user_id, activity_id)
+        );
+
         -- At most one A event per user, enforced by the database so two racing
         -- requests cannot both add one.
         CREATE UNIQUE INDEX IF NOT EXISTS target_events_one_a
@@ -707,3 +724,63 @@ def get_session_suggestion(user_id: str, day: str) -> dict | None:
         .fetchone()
     )
     return json.loads(row["suggestion"]) if row else None
+
+
+def get_or_start_checkin_since(user_id: str, now_iso: str) -> str:
+    get_db().execute(
+        "INSERT OR IGNORE INTO fuel_checkin_state (user_id, since) VALUES (?, ?)",
+        (user_id, now_iso),
+    )
+    get_db().commit()
+    row = (
+        get_db()
+        .execute("SELECT since FROM fuel_checkin_state WHERE user_id=?", (user_id,))
+        .fetchone()
+    )
+    return row["since"]
+
+
+def add_fuel_checkin(row: dict) -> bool:
+    """False when this ride has already been asked about."""
+    cur = get_db().execute(
+        "INSERT OR IGNORE INTO fuel_checkins (user_id, activity_id, start_utc, "
+        "duration_min, target_g, token_hash, token_expires) VALUES (:user_id, "
+        ":activity_id, :start_utc, :duration_min, :target_g, :token_hash, "
+        ":token_expires)",
+        row,
+    )
+    get_db().commit()
+    return cur.rowcount > 0
+
+
+def list_fuel_checkins(user_id: str, since_iso: str = "") -> list[dict]:
+    rows = (
+        get_db()
+        .execute(
+            "SELECT * FROM fuel_checkins WHERE user_id=? AND start_utc>=? "
+            "ORDER BY start_utc DESC",
+            (user_id, since_iso),
+        )
+        .fetchall()
+    )
+    return [dict(r) for r in rows]
+
+
+def answer_fuel_checkin_by_token(token_hash: str, answer: str, now_iso: str) -> bool:
+    """Single use: the token is cleared by the answer it records."""
+    cur = get_db().execute(
+        "UPDATE fuel_checkins SET answer=?, token_hash=NULL "
+        "WHERE token_hash=? AND token_expires>?",
+        (answer, token_hash, now_iso),
+    )
+    get_db().commit()
+    return cur.rowcount > 0
+
+
+def set_fuel_checkin_answer(user_id: str, activity_id: str, answer: str) -> bool:
+    cur = get_db().execute(
+        "UPDATE fuel_checkins SET answer=? WHERE user_id=? AND activity_id=?",
+        (answer, user_id, activity_id),
+    )
+    get_db().commit()
+    return cur.rowcount > 0
