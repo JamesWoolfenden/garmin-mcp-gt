@@ -723,7 +723,9 @@ def test_chat_tool_budget_is_smaller_than_the_route_budget():
 def test_local_mcp_tool_caches_in_process_and_validates_indoor(monkeypatch):
     import garmin_mcp
 
-    g = FakeGarmin([_act(8101, 3, "virtual_ride")])
+    # the local tool counts back from the real date, so the ride must too
+    recent = (TODAY - date.today()).days + 3
+    g = FakeGarmin([_act(8101, recent, "virtual_ride")])
     monkeypatch.setattr(garmin_mcp, "client", lambda: g)
     monkeypatch.setattr(gm, "_fit_zip_to_series", lambda b: const(210, 1300))
     garmin_mcp._power_curve_cache.clear()
